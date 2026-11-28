@@ -96,6 +96,61 @@ exports.getFileById = async (req, res) => {
   }
 };
 
+// 2b. GET FILE METADATA AND SIGNATURE STATUS
+exports.getFileMetadata = async (req, res) => {
+  const { id } = req.params;
+  const organizationId = req.organizationId || res.locals.organizationId;
+
+  try {
+    const file = await prisma.file.findFirst({
+      where: {
+        id,
+        organizationId: organizationId || undefined,
+        deletedAt: null,
+      },
+      include: {
+        department: true,
+        createdBy: true,
+        voucherType: true,
+        signatureLogs: {
+          include: {
+            employee: true,
+          },
+          orderBy: { stepOrder: "asc" },
+        },
+      },
+    });
+
+    if (!file) {
+      return error(res, "File not found", 404);
+    }
+
+    const formatted = {
+      ...formatFile(file),
+      fileSize: file.fileSize,
+      mimeType: file.mimeType,
+      signatureLogs: file.signatureLogs.map((log) => ({
+        id: log.id,
+        stepOrder: log.stepOrder,
+        stepNumber: log.stepOrder,
+        status: log.status,
+        signedAt: log.signedAt,
+        remarks: log.remarks,
+        employeeId: log.employeeId,
+        employeeName: log.employee
+          ? `${log.employee.firstName || ""} ${log.employee.lastName || ""}`.trim()
+          : "",
+        employeeEmail: log.employee?.email || "",
+      })),
+    };
+
+    return success(res, formatted, "File metadata fetched");
+  } catch (err) {
+    console.error("Error in getFileMetadata:", err);
+    return error(res, "Internal Server Error", 500);
+  }
+};
+
 // 3. GET ALL UNSIGNED FILES AWAITING SIGNATURE FOR CURRENT USER
 exports.getAllUnsignedFilePerUser = async (req, res) => {
   const employeeId = res.locals.id || req.employeeId;

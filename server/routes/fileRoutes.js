@@ -51,12 +51,20 @@ router.patch(
   fileController.sendFileTo
 );
 
-//GET FILE BY ID
+//GET FILE BY ID (PDF STREAM)
 router.get(
   "/getasignedfile/:id",
   corsMiddleware,
   authMiddleware.protect,
   fileController.getFileById
+);
+
+//GET FILE METADATA AND WORKFLOW DETAILS
+router.get(
+  "/details/:id",
+  corsMiddleware,
+  authMiddleware.protect,
+  fileController.getFileMetadata
 );
 
 //GET ALL UNSIGNED FILES PER USER

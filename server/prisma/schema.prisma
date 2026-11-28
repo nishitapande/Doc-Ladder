@@ -30,6 +30,11 @@ enum FileStatus {
   REJECTED
 }
 
+enum NoteStatus {
+  OPEN
+  RESOLVED
+}
+
 // -------------------------------------------------------------
 // 1. TENANCY ROOT
 // -------------------------------------------------------------
@@ -49,6 +54,8 @@ model Organization {
   files                    File[]
   digitalSignatures        DigitalSignature[]
   signatureLogs            SignatureLog[]
+  stickyNotes              StickyNote[]
+  comments                 Comment[]
 
   @@map("tbl_organizations")
 }
@@ -86,6 +93,8 @@ model Employee {
   createdFiles        File[]                     @relation("FileCreator")
   assignedSignatures  SignatureLog[]             @relation("AssignedSigner")
   delegatedSignatures SignatureLog[]             @relation("OriginalSigner")
+  stickyNotes         StickyNote[]
+  comments            Comment[]
 
   @@index([organizationId])
   @@index([organizationId, departmentId])
@@ -202,12 +211,14 @@ model File {
   updatedAt DateTime  @updatedAt @map("updated_at")
   deletedAt DateTime? @map("deleted_at")
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  department   Department   @relation(fields: [departmentId], references: [id], onDelete: Restrict)
-  voucherType  VoucherType  @relation(fields: [voucherTypeId], references: [id], onDelete: Restrict)
-  createdBy    Employee     @relation("FileCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  department    Department     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  voucherType   VoucherType    @relation(fields: [voucherTypeId], references: [id], onDelete: Restrict)
+  createdBy     Employee       @relation("FileCreator", fields: [createdById], references: [id], onDelete: Restrict)
 
   signatureLogs SignatureLog[]
+  stickyNotes   StickyNote[]
+  comments      Comment[]
 
   @@index([organizationId])
   @@index([organizationId, status])
@@ -245,4 +256,63 @@ model SignatureLog {
   @@index([fileId])
   @@index([employeeId, status])
   @@map("tbl_signature_logs")
+}
+
+// -------------------------------------------------------------
+// 9. STICKY NOTES & ANNOTATIONS (Phase 2)
+// -------------------------------------------------------------
+model StickyNote {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  fileId         String     @map("file_id") @db.Uuid
+  authorId       String     @map("author_id") @db.Uuid
+  pageNumber     Int        @map("page_number")
+  xRatio         Float      @map("x_ratio") // Percentage 0-100 for responsiveness
+  yRatio         Float      @map("y_ratio")
+  widthRatio     Float      @map("width_ratio")
+  heightRatio    Float      @map("height_ratio")
+  color          String     @default("#fef08a") @map("color")
+  content        String     @db.Text
+  status         NoteStatus @default(OPEN) @map("status")
+
+  createdAt      DateTime   @default(now()) @map("created_at")
+  updatedAt      DateTime   @updatedAt @map("updated_at")
+  deletedAt      DateTime?  @map("deleted_at")
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  file           File         @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  author         Employee     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  comments       Comment[]
+
+  @@index([organizationId])
+  @@index([fileId])
+  @@map("tbl_sticky_notes")
+}
+
+// -------------------------------------------------------------
+// 10. THREADED COMMENTS (Phase 2)
+// -------------------------------------------------------------
+model Comment {
+  id              String       @id @default(uuid()) @db.Uuid
+  organizationId  String       @map("organization_id") @db.Uuid
+  fileId          String       @map("file_id") @db.Uuid
+  stickyNoteId    String?      @map("sticky_note_id") @db.Uuid
+  parentCommentId String?      @map("parent_comment_id") @db.Uuid
+  authorId        String       @map("author_id") @db.Uuid
+  content         String       @db.Text
+
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+  deletedAt       DateTime?    @map("deleted_at")
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  file            File         @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  stickyNote      StickyNote?  @relation(fields: [stickyNoteId], references: [id], onDelete: Cascade)
+  parentComment   Comment?     @relation("ThreadedReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies         Comment[]    @relation("ThreadedReplies")
+  author          Employee     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([fileId])
+  @@map("tbl_comments")
 }
