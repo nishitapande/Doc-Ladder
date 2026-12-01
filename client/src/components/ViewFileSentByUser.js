@@ -6,14 +6,10 @@ import ReusableTable from "./ReusableTable";
 
 const columns = [
   { id: "FILE_NAME", label: "File Name" },
-  {
-    id: "EMPLOYEE_NAME",
-    label: "Sent To",
-  },
-  {
-    id: "NextUserStatusText",
-    label: "Status",
-  },
+  { id: "VOUCHER_NAME", label: "Document Type" },
+  { id: "PROGRESS", label: "Progress" },
+  { id: "CURRENT_SIGNER", label: "Signing Now / Next Signer" },
+  { id: "NextUserStatusText", label: "Status" },
 ];
 
 const ViewFileSentByUser = () => {
@@ -30,7 +26,6 @@ const ViewFileSentByUser = () => {
 
   const conditionalActions = (row) => {
     const availableActions = [];
-
     availableActions.push("View");
     return availableActions;
   };
@@ -40,8 +35,8 @@ const ViewFileSentByUser = () => {
       <SearchBar
         endpoint={`${baseURL}/files/getSentFiles`}
         setData={setData}
-        filterKeys={["FILE_NAME", "EMPLOYEE_NAME"]}
-        placeholder="Search department"
+        filterKeys={["FILE_NAME", "VOUCHER_NAME", "CURRENT_SIGNER", "EMPLOYEE_NAME"]}
+        placeholder="Search sent files by document or signer..."
       />
       <ReusableTable
         columns={columns}

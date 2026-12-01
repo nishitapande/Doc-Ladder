@@ -1,6 +1,8 @@
 import axios from "axios";
 import React, { useCallback, useContext, useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { Container, Box, Typography } from "@mui/material";
+
 import { baseURL } from "../baseURL";
 import SearchBar from "../components/SearchBar";
 import ReusableTable from "../components/ReusableTable";
@@ -9,23 +11,11 @@ import SelectManager from "../components/SelectManager";
 import AuthContext from "../Context";
 
 const columns = [
-  { id: "FILE_NAME", label: "File Name" },
-  {
-    id: "VOUCHER_NAME",
-    label: "Voucher Type",
-  },
-  {
-    id: "CREATED_ON",
-    label: "Created On",
-  },
-  {
-    id: "REMARKS",
-    label: "Remarks",
-  },
-  {
-    id: "NAME",
-    label: "Created By",
-  },
+  { id: "FILE_NAME", label: "Document Name" },
+  { id: "VOUCHER_NAME", label: "Voucher Type" },
+  { id: "CREATED_ON", label: "Submitted On" },
+  { id: "NAME", label: "Submitted By" },
+  { id: "REMARKS", label: "Remarks" },
 ];
 
 const DocumentsToSignPage = () => {
@@ -40,7 +30,7 @@ const DocumentsToSignPage = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!isAuthenticated || isAuthenticated === false) {
+    if (!isAuthenticated) {
       navigate("/login");
     }
   }, [isAuthenticated, navigate]);
@@ -53,33 +43,21 @@ const DocumentsToSignPage = () => {
     setSelectedRow(row);
     setRemarkDialogOpen(true);
   };
+
   const handleCloseRemarkDialog = () => {
     setSelectedRow(null);
     setRemarkDialogOpen(false);
   };
 
   const handleOpenManagerDialog = (row) => {
-    console.log("Row data:", row); // Log the entire row data
     if (row && typeof row === "object") {
-      console.log("SIGNATURES_REQUIRED:", row.SIGNATURES_REQUIRED);
-      console.log("MANAGER_ID:", row.MANAGER_ID);
-      if (
-        row.SIGNATURES_REQUIRED !== undefined &&
-        row.MANAGER_ID !== undefined
-      ) {
-        setSelectedRow(row);
-        setManagerDialogOpen(true);
-        setSignaturesRequired(row.SIGNATURES_REQUIRED);
-        setManagerData(row);
-      } else {
-        console.error("Missing required data in row:", row);
-        alert("Unable to open manager dialog due to missing data");
-      }
-    } else {
-      console.error("Invalid row data for manager dialog:", row);
-      alert("Unable to open manager dialog due to invalid data");
+      setSelectedRow(row);
+      setManagerDialogOpen(true);
+      setSignaturesRequired(row.SIGNATURES_REQUIRED || row.signaturesRequired || 1);
+      setManagerData(row);
     }
   };
+
   const handleCloseManagerDialog = () => {
     setManagerDialogOpen(false);
   };
@@ -87,14 +65,15 @@ const DocumentsToSignPage = () => {
   const handleSubmitRemarks = async (remarks) => {
     if (selectedRow) {
       try {
+        const fileId = selectedRow.FILE_ID || selectedRow.id;
         await axios.patch(
-          `${baseURL}/files/declinefile/${selectedRow.FILE_ID}`,
-          { remarks }
+          `${baseURL}/files/declinefile/${fileId}`,
+          { remarks },
+          { withCredentials: true }
         );
-        alert("File has been declined successfully ");
         refreshData();
       } catch (error) {
-        console.error("Failed to decline file", error.message);
+        console.error("Failed to decline file:", error.message);
       }
       handleCloseRemarkDialog();
     }
@@ -103,77 +82,96 @@ const DocumentsToSignPage = () => {
   const handleMangerSubmit = async (manager) => {
     if (!selectedRow) return;
     try {
+      const fileId = selectedRow.FILE_ID || selectedRow.id;
       const result = await axios.patch(
-        `${baseURL}/files/${selectedRow.FILE_ID}`,
-        {
-          sendTo: manager,
-        }
+        `${baseURL}/files/${fileId}`,
+        { sendTo: manager },
+        { withCredentials: true }
       );
       if (result.status === 200) {
-        alert("File has been sent to manager successfully ");
         refreshData();
       }
     } catch (error) {
-      console.error("Failed to send file to manager", error.message);
+      console.error("Failed to send file to manager:", error.message);
     }
     handleCloseManagerDialog();
   };
 
   const actions = [
     {
+      label: "View",
+      handler: (row) => navigate(`/viewpdf/${row.FILE_ID || row.id}`),
+    },
+    {
       label: "Approve",
       handler: async (row) => {
-        console.log("signatures done: ", row.SIGNATURES_DONE);
+        const fileId = row.FILE_ID || row.id;
+        const sigDone = row.SIGNATURES_DONE ?? row.signaturesDone ?? 0;
+        const sigReq = row.SIGNATURES_REQUIRED ?? row.signaturesRequired ?? 1;
 
-        if (row.SIGNATURES_REQUIRED === row.SIGNATURES_DONE + 1) {
-          const result = await axios.patch(`${baseURL}/files/${row.FILE_ID}`);
-          if (result.status === 200) {
-            alert("File has been approved successfully ");
-            refreshData();
+        if (sigReq === sigDone + 1) {
+          try {
+            const result = await axios.patch(
+              `${baseURL}/files/${fileId}`,
+              {},
+              { withCredentials: true }
+            );
+            if (result.status === 200) {
+              refreshData();
+            }
+          } catch (err) {
+            console.error("Error approving file:", err);
           }
         } else {
           handleOpenManagerDialog(row);
         }
       },
-      color: "Green",
     },
     {
       label: "Decline",
       handler: (row) => handleOpenRemarkDialog(row),
-      color: "Red",
-    },
-    {
-      label: "View",
-      handler: (row) => navigate(`/viewpdf/${row.FILE_ID}`),
-      color: "Blue",
     },
   ];
 
-  const conditionalActions = (row) => {
-    const availableActions = ["View", "Approve", "Decline"];
-    return availableActions;
-  };
+  const conditionalActions = () => ["View", "Approve", "Decline"];
 
   return (
-    <div className="top-margin">
+    <Container maxWidth="lg" sx={{ py: 4 }}>
+      {/* PAGE HEADER */}
+      <Box sx={{ mb: 3 }}>
+        <Typography variant="h4" fontWeight={800} sx={{ letterSpacing: "-0.02em", mb: 0.5 }}>
+          Pending Approvals
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Review documents awaiting your signature, stamp approvals, or return documents for revision.
+        </Typography>
+      </Box>
+
+      {/* SEARCH BAR */}
       <SearchBar
         endpoint={`${baseURL}/files/unsignedfiles`}
         setData={setData}
         filterKeys={["FILE_NAME", "VOUCHER_NAME", "NAME"]}
-        placeholder="Search files for approval"
+        placeholder="Filter pending documents..."
         refreshKey={refreshKey}
       />
+
+      {/* MODERN REUSABLE TABLE */}
       <ReusableTable
         columns={columns}
         rows={data}
         actions={actions}
         conditionalActions={conditionalActions}
       />
+
+      {/* DECLINE REMARKS DIALOG */}
       <RemarkDialog
         open={remarkDialogOpen}
         handleClose={handleCloseRemarkDialog}
         handleSubmit={handleSubmitRemarks}
       />
+
+      {/* FORWARD TO NEXT MANAGER DIALOG */}
       {managerData && (
         <SelectManager
           open={managerDialogOpen}
@@ -183,7 +181,7 @@ const DocumentsToSignPage = () => {
           managerData={managerData}
         />
       )}
-    </div>
+    </Container>
   );
 };
 

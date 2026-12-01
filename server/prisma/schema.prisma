@@ -56,6 +56,7 @@ model Organization {
   signatureLogs            SignatureLog[]
   stickyNotes              StickyNote[]
   comments                 Comment[]
+  notifications            Notification[]
 
   @@map("tbl_organizations")
 }
@@ -95,6 +96,8 @@ model Employee {
   delegatedSignatures SignatureLog[]             @relation("OriginalSigner")
   stickyNotes         StickyNote[]
   comments            Comment[]
+  receivedNotifications Notification[] @relation("ReceivedNotifications")
+  sentNotifications     Notification[] @relation("SentNotifications")
 
   @@index([organizationId])
   @@index([organizationId, departmentId])
@@ -219,6 +222,7 @@ model File {
   signatureLogs SignatureLog[]
   stickyNotes   StickyNote[]
   comments      Comment[]
+  notifications Notification[]
 
   @@index([organizationId])
   @@index([organizationId, status])
@@ -315,4 +319,39 @@ model Comment {
   @@index([organizationId])
   @@index([fileId])
   @@map("tbl_comments")
+}
+
+// -------------------------------------------------------------
+// 11. IN-APP NOTIFICATIONS & ALERTS
+// -------------------------------------------------------------
+enum NotificationType {
+  MENTION
+  SIGNED
+  NOTE_ADDED
+  DECLINED
+  ASSIGNED
+}
+
+model Notification {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @map("organization_id") @db.Uuid
+  recipientId    String           @map("recipient_id") @db.Uuid
+  senderId       String?          @map("sender_id") @db.Uuid
+  fileId         String?          @map("file_id") @db.Uuid
+  type           NotificationType @default(MENTION) @map("type")
+  title          String           @map("title")
+  message        String           @db.Text @map("message")
+  isRead         Boolean          @default(false) @map("is_read")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  recipient    Employee     @relation("ReceivedNotifications", fields: [recipientId], references: [id], onDelete: Cascade)
+  sender       Employee?    @relation("SentNotifications", fields: [senderId], references: [id], onDelete: SetNull)
+  file         File?        @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, isRead])
+  @@index([organizationId])
+  @@index([fileId])
+  @@map("tbl_notifications")
 }

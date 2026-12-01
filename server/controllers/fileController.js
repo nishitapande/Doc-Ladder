@@ -1,6 +1,7 @@
-const { PDFDocument } = require("pdf-lib");
+const { PDFDocument, StandardFonts, rgb, degrees } = require("pdf-lib");
 const prisma = require("../config/prisma");
 const storageService = require("../services/storageService");
+const notificationService = require("../services/notificationService");
 const { success, error } = require("../utils/response");
 
 // Helper to format file response for React client
@@ -127,7 +128,7 @@ exports.getFileMetadata = async (req, res) => {
 
     const formatted = {
       ...formatFile(file),
-      fileSize: file.fileSize,
+      fileSize: file.fileSizeBytes || file.fileSize,
       mimeType: file.mimeType,
       signatureLogs: file.signatureLogs.map((log) => ({
         id: log.id,
@@ -413,8 +414,8 @@ exports.addDigitalSignature = async (req, res, next) => {
     const lastPage = pages[pages.length - 1];
     const pageWidth = lastPage.getWidth();
 
-    const desiredWidth = 100;
-    const desiredHeight = 50;
+    const desiredWidth = 110;
+    const desiredHeight = 55;
     const margin = 50;
     const sigCount = signaturesRequired || 1;
     const gapBetweenSignatures =
@@ -424,12 +425,43 @@ exports.addDigitalSignature = async (req, res, next) => {
 
     const signaturesDone = 0;
     const positionX = margin + desiredWidth * signaturesDone + gapBetweenSignatures * signaturesDone;
+    const positionY = margin;
+
+    const signer = req.user || (await prisma.employee.findUnique({
+      where: { id: req.employeeId },
+      select: { firstName: true, lastName: true },
+    }));
+    const signerName = signer ? `${signer.firstName || ""} ${signer.lastName || ""}`.trim() : "Authorized Signer";
+
+    const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const helveticaBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const metaHeight = 16;
+    const imgHeight = Math.max(25, desiredHeight - metaHeight);
 
     lastPage.drawImage(pngImage, {
       x: positionX,
-      y: margin,
+      y: positionY + metaHeight,
       width: desiredWidth,
-      height: desiredHeight,
+      height: imgHeight,
+    });
+
+    const dateStr = new Date().toISOString().replace("T", " ").substring(0, 19);
+
+    lastPage.drawText(`Digitally Signed by: ${signerName}`, {
+      x: positionX,
+      y: positionY + 8,
+      size: 6.5,
+      font: helveticaBold,
+      color: rgb(0.08, 0.12, 0.2),
+    });
+
+    lastPage.drawText(`${dateStr} UTC | DocLadder Verified`, {
+      x: positionX,
+      y: positionY,
+      size: 5.5,
+      font: helvetica,
+      color: rgb(0.3, 0.35, 0.45),
     });
 
     const updatedPdfBytes = await pdfDoc.save();
@@ -512,8 +544,12 @@ exports.forwardForApproval = async (req, res) => {
       return success(res, { fileId, status: "COMPLETED" }, "File approved and completed");
     }
 
-    // If forwarded to next person (e.g. manager)
+    // If forwarded to next person (e.g. next signer)
     if (parseInt(fileUploadValue, 10) === 3 && sendFileTo) {
+      if (sendFileTo === req.employeeId) {
+        return error(res, "You cannot forward the document to yourself as the next signer", 400);
+      }
+
       await prisma.signatureLog.upsert({
         where: {
           fileId_stepOrder_employeeId: {
@@ -548,6 +584,7 @@ exports.forwardForApproval = async (req, res) => {
 exports.getPdf = async (req, res, next) => {
   const { id } = req.params;
   const organizationId = req.organizationId || res.locals.organizationId;
+  const employeeId = req.employeeId || res.locals.id;
 
   try {
     const file = await prisma.file.findFirst({
@@ -556,10 +593,30 @@ exports.getPdf = async (req, res, next) => {
         organizationId: organizationId || undefined,
         deletedAt: null,
       },
+      include: {
+        signatureLogs: true,
+      },
     });
 
     if (!file) {
       return error(res, "File not found", 404);
+    }
+
+    if (file.isSignedByAll || file.status === "COMPLETED") {
+      return error(res, "This document has already been fully signed and completed", 400);
+    }
+
+    // Check if the current user has ALREADY signed this document once
+    const isUploader = file.createdById === employeeId;
+    if (isUploader && file.signedByUploader) {
+      return error(res, "You have already signed this document once and cannot sign it again", 403);
+    }
+
+    const alreadySignedLog = file.signatureLogs.find(
+      (log) => log.employeeId === employeeId && log.status === "SIGNED"
+    );
+    if (alreadySignedLog) {
+      return error(res, "You have already signed this document once and cannot sign it again", 403);
     }
 
     const buffer = await storageService.getFileBuffer(file.storageKey);
@@ -596,31 +653,99 @@ exports.getSignaturesRequiredForEditing = async (req, res, next) => {
 // 9. STAMP SIGNATURE FOR SUBSEQUENT SIGNERS
 exports.editToAddDigitalSignature = async (req, res, next) => {
   const { existingPdfBytes, digitalSignature, signaturesRequired, fileRecord } = req;
+  const { pageNumber, xRatio, yRatio, widthRatio, heightRatio } = req.body || {};
 
   try {
     const pdfDoc = await PDFDocument.load(existingPdfBytes);
     const pngImage = await pdfDoc.embedPng(digitalSignature);
     const pages = pdfDoc.getPages();
-    const lastPage = pages[pages.length - 1];
-    const pageWidth = lastPage.getWidth();
 
-    const desiredWidth = 100;
-    const desiredHeight = 50;
-    const margin = 50;
-    const sigCount = signaturesRequired || 1;
-    const gapBetweenSignatures =
-      sigCount > 1
-        ? (pageWidth - 2 * margin - desiredWidth * sigCount) / (sigCount - 1)
-        : 0;
+    if (pages.length === 0) {
+      return error(res, "PDF contains no pages", 400);
+    }
 
-    const signaturesDone = fileRecord.signaturesDone || 0;
-    const positionX = margin + desiredWidth * signaturesDone + gapBetweenSignatures * signaturesDone;
+    // Determine target page (1-based from request or default to last page)
+    const targetPageIndex =
+      pageNumber && pageNumber >= 1 && pageNumber <= pages.length
+        ? pageNumber - 1
+        : pages.length - 1;
+    const targetPage = pages[targetPageIndex];
+    const { width: pageWidth, height: pageHeight } = targetPage.getSize();
 
-    lastPage.drawImage(pngImage, {
+    let desiredWidth = 110;
+    let desiredHeight = 55;
+    let positionX;
+    let positionY;
+
+    if (xRatio !== undefined && yRatio !== undefined) {
+      // Visual placement from canvas
+      if (widthRatio && widthRatio > 0) {
+        desiredWidth = Math.max(70, Math.min(widthRatio * pageWidth, pageWidth - 40));
+      }
+      if (heightRatio && heightRatio > 0) {
+        desiredHeight = Math.max(40, Math.min(heightRatio * pageHeight, pageHeight - 40));
+      }
+
+      positionX = xRatio * pageWidth;
+      // In web canvas, (0,0) is top-left; in PDF, (0,0) is bottom-left
+      positionY = pageHeight - (yRatio * pageHeight) - desiredHeight;
+
+      // Clamp coordinates within page bounds
+      positionX = Math.max(10, Math.min(positionX, pageWidth - desiredWidth - 10));
+      positionY = Math.max(10, Math.min(positionY, pageHeight - desiredHeight - 10));
+    } else {
+      // Automatic bottom-row placement fallback
+      const margin = 50;
+      desiredWidth = 100;
+      desiredHeight = 50;
+      const sigCount = signaturesRequired || 1;
+      const gapBetweenSignatures =
+        sigCount > 1
+          ? (pageWidth - 2 * margin - desiredWidth * sigCount) / (sigCount - 1)
+          : 0;
+
+      const signaturesDone = fileRecord.signaturesDone || 0;
+      positionX = margin + desiredWidth * signaturesDone + gapBetweenSignatures * signaturesDone;
+      positionY = margin;
+    }
+
+    const signer = req.user || (await prisma.employee.findUnique({
+      where: { id: req.employeeId },
+      select: { firstName: true, lastName: true },
+    }));
+    const signerName = signer
+      ? `${signer.firstName || ""} ${signer.lastName || ""}`.trim()
+      : "Authorized Signer";
+
+    const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const helveticaBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const metaHeight = 16;
+    const imgHeight = Math.max(25, desiredHeight - metaHeight);
+
+    targetPage.drawImage(pngImage, {
       x: positionX,
-      y: margin,
+      y: positionY + metaHeight,
       width: desiredWidth,
-      height: desiredHeight,
+      height: imgHeight,
+    });
+
+    const dateStr = new Date().toISOString().replace("T", " ").substring(0, 19);
+
+    targetPage.drawText(`Digitally Signed by: ${signerName}`, {
+      x: positionX,
+      y: positionY + 8,
+      size: 6.5,
+      font: helveticaBold,
+      color: rgb(0.08, 0.12, 0.2),
+    });
+
+    targetPage.drawText(`${dateStr} UTC | DocLadder Verified`, {
+      x: positionX,
+      y: positionY,
+      size: 5.5,
+      font: helvetica,
+      color: rgb(0.3, 0.35, 0.45),
     });
 
     const updatedPdfBytes = await pdfDoc.save();
@@ -636,7 +761,7 @@ exports.editToAddDigitalSignature = async (req, res, next) => {
 exports.updateThePdf = async (req, res, next) => {
   const { id } = req.params;
   const { employeeId, organizationId, updatedPdfBuffer, fileRecord, signaturesRequired } = req;
-  const { sendTo } = req.body;
+  const sendTo = req.sendTo || req.body?.sendTo;
 
   try {
     // 1. Save updated PDF back to storage
@@ -648,31 +773,82 @@ exports.updateThePdf = async (req, res, next) => {
 
     const nextSignaturesDone = fileRecord.signaturesDone + 1;
     const isSignedByAll = nextSignaturesDone >= signaturesRequired;
+    const isUploader = fileRecord.createdById === employeeId;
 
     // 2. Update File record
     await prisma.file.update({
       where: { id },
       data: {
         signaturesDone: nextSignaturesDone,
+        signedByUploader: isUploader ? true : fileRecord.signedByUploader,
         isSignedByAll,
         status: isSignedByAll ? "COMPLETED" : "IN_PROGRESS",
       },
     });
 
-    // 3. Mark SignatureLog as signed
-    await prisma.signatureLog.updateMany({
+    // 3. Mark SignatureLog as signed or upsert for uploader
+    const existingLog = await prisma.signatureLog.findFirst({
       where: {
         fileId: id,
         employeeId,
       },
-      data: {
-        status: "SIGNED",
-        signedAt: new Date(),
-      },
     });
 
-    // 4. If not completed and sendTo specified, forward to next signer
+    if (existingLog) {
+      await prisma.signatureLog.update({
+        where: { id: existingLog.id },
+        data: {
+          status: "SIGNED",
+          signedAt: new Date(),
+        },
+      });
+    } else {
+      const maxLog = await prisma.signatureLog.findFirst({
+        where: { fileId: id },
+        orderBy: { stepOrder: "desc" },
+      });
+      const stepOrder = isUploader ? 1 : ((maxLog?.stepOrder || 0) + 1);
+
+      await prisma.signatureLog.create({
+        data: {
+          organizationId: organizationId || fileRecord.organizationId,
+          fileId: id,
+          employeeId,
+          stepOrder,
+          status: "SIGNED",
+          signedAt: new Date(),
+        },
+      });
+    }
+
+    // 4. Send notifications to everyone that already signed (and uploader)
+    const signerName = req.user
+      ? `${req.user.firstName || ""} ${req.user.lastName || ""}`.trim()
+      : "A signer";
+
+    notificationService.notifyParticipants({
+      organizationId: organizationId || fileRecord.organizationId,
+      fileId: id,
+      senderId: employeeId,
+      type: "SIGNED",
+      title: isSignedByAll ? "Document Fully Approved" : "Document Signed",
+      message: isSignedByAll
+        ? `${signerName} signed ${fileRecord.fileName}. All required signatures have been completed!`
+        : `${signerName} signed ${fileRecord.fileName}.`,
+    }).catch((err) => console.error("Error sending sign notification:", err.message));
+
+    // 5. If not completed and sendTo specified, forward to next signer
     if (!isSignedByAll && sendTo) {
+      notificationService.createNotification({
+        organizationId: organizationId || fileRecord.organizationId,
+        recipientId: sendTo,
+        senderId: employeeId,
+        fileId: id,
+        type: "ASSIGNED",
+        title: "Action Required: Signature Requested",
+        message: `${signerName} forwarded ${fileRecord.fileName} to you for approval.`,
+      }).catch((err) => console.error("Error sending assignment notification:", err.message));
+
       req.sendTo = sendTo;
       return next();
     }
@@ -687,7 +863,7 @@ exports.updateThePdf = async (req, res, next) => {
 // 11. JUST SIGN UPDATE (STANDALONE SIGNING)
 exports.justSignUpadte = async (req, res) => {
   const { id } = req.params;
-  const { employeeId, updatedPdfBuffer, fileRecord, signaturesRequired } = req;
+  const { employeeId, organizationId, updatedPdfBuffer, fileRecord, signaturesRequired } = req;
 
   try {
     await storageService.uploadFile({
@@ -698,26 +874,67 @@ exports.justSignUpadte = async (req, res) => {
 
     const nextSignaturesDone = fileRecord.signaturesDone + 1;
     const isSignedByAll = nextSignaturesDone >= (signaturesRequired || 1);
+    const isUploader = fileRecord.createdById === employeeId;
 
     await prisma.file.update({
       where: { id },
       data: {
         signaturesDone: nextSignaturesDone,
+        signedByUploader: isUploader ? true : fileRecord.signedByUploader,
         isSignedByAll,
         status: isSignedByAll ? "COMPLETED" : "IN_PROGRESS",
       },
     });
 
-    await prisma.signatureLog.updateMany({
+    const existingLog = await prisma.signatureLog.findFirst({
       where: {
         fileId: id,
         employeeId,
       },
-      data: {
-        status: "SIGNED",
-        signedAt: new Date(),
-      },
     });
+
+    if (existingLog) {
+      await prisma.signatureLog.update({
+        where: { id: existingLog.id },
+        data: {
+          status: "SIGNED",
+          signedAt: new Date(),
+        },
+      });
+    } else {
+      const maxLog = await prisma.signatureLog.findFirst({
+        where: { fileId: id },
+        orderBy: { stepOrder: "desc" },
+      });
+      const stepOrder = isUploader ? 1 : ((maxLog?.stepOrder || 0) + 1);
+
+      await prisma.signatureLog.create({
+        data: {
+          organizationId: organizationId || fileRecord.organizationId,
+          fileId: id,
+          employeeId,
+          stepOrder,
+          status: "SIGNED",
+          signedAt: new Date(),
+        },
+      });
+    }
+
+    // Send notifications to everyone that already signed (and uploader)
+    const signerName = req.user
+      ? `${req.user.firstName || ""} ${req.user.lastName || ""}`.trim()
+      : "A signer";
+
+    notificationService.notifyParticipants({
+      organizationId: organizationId || fileRecord.organizationId,
+      fileId: id,
+      senderId: employeeId,
+      type: "SIGNED",
+      title: isSignedByAll ? "Document Fully Approved" : "Document Signed",
+      message: isSignedByAll
+        ? `${signerName} signed ${fileRecord.fileName}. All required signatures have been completed!`
+        : `${signerName} signed ${fileRecord.fileName}.`,
+    }).catch((err) => console.error("Error sending sign notification:", err.message));
 
     return success(res, { id, isSignedByAll }, "Digital signature added and PDF updated successfully");
   } catch (err) {
@@ -745,12 +962,34 @@ exports.declineFile = async (req, res) => {
       },
     });
 
-    await prisma.file.update({
+    const file = await prisma.file.update({
       where: { id },
       data: {
         status: "REJECTED",
       },
+      select: {
+        id: true,
+        fileName: true,
+        organizationId: true,
+      },
     });
+
+    const decliner = await prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { firstName: true, lastName: true },
+    });
+    const declinerName = decliner
+      ? `${decliner.firstName || ""} ${decliner.lastName || ""}`.trim()
+      : "A signer";
+
+    notificationService.notifyParticipants({
+      organizationId: file.organizationId,
+      fileId: id,
+      senderId: employeeId,
+      type: "DECLINED",
+      title: `Document Declined: ${file.fileName}`,
+      message: `${declinerName} declined ${file.fileName}${remarks ? `: "${remarks}"` : ""}`,
+    }).catch((err) => console.error("Error sending decline notification:", err.message));
 
     return success(res, null, "File declined successfully");
   } catch (err) {
@@ -759,7 +998,7 @@ exports.declineFile = async (req, res) => {
   }
 };
 
-// 13. APPROVED FILES PER USER
+// 13. APPROVED FILES PER USER (Uploader + All Middle Signers Who Signed)
 exports.approvedFilesPerUser = async (req, res) => {
   const employeeId = res.locals.id || req.employeeId;
   const organizationId = req.organizationId || res.locals.organizationId;
@@ -767,27 +1006,57 @@ exports.approvedFilesPerUser = async (req, res) => {
   try {
     const files = await prisma.file.findMany({
       where: {
-        createdById: employeeId,
         organizationId: organizationId || undefined,
-        isSignedByAll: true,
         deletedAt: null,
+        isSignedByAll: true,
+        OR: [
+          { createdById: employeeId },
+          {
+            signatureLogs: {
+              some: {
+                employeeId,
+                status: "SIGNED",
+              },
+            },
+          },
+        ],
       },
-      include: { voucherType: true },
-      orderBy: { createdAt: "desc" },
+      include: {
+        createdBy: true,
+        voucherType: true,
+        signatureLogs: {
+          include: { employee: true },
+          orderBy: { stepOrder: "asc" },
+        },
+      },
+      orderBy: { updatedAt: "desc" },
     });
 
-    const formatted = files.map((f) => ({
-      FILE_ID: f.id,
-      id: f.id,
-      FILE_NAME: f.fileName,
-      fileName: f.fileName,
-      CREATED_ON: f.createdAt,
-      createdAt: f.createdAt,
-      REMARKS: f.remarks,
-      remarks: f.remarks,
-      VOUCHER_NAME: f.voucherType?.name || "",
-      voucherName: f.voucherType?.name || "",
-    }));
+    const formatted = files.map((f) => {
+      const creator = f.createdBy
+        ? `${f.createdBy.firstName || ""} ${f.createdBy.lastName || ""}`.trim()
+        : "Unknown";
+      const total = f.voucherType?.signaturesRequired || f.signaturesDone || 1;
+      return {
+        FILE_ID: f.id,
+        id: f.id,
+        FILE_NAME: f.fileName,
+        fileName: f.fileName,
+        CREATED_ON: f.createdAt,
+        createdAt: f.createdAt,
+        APPROVED_ON: f.updatedAt,
+        approvedAt: f.updatedAt,
+        REMARKS: f.remarks,
+        remarks: f.remarks,
+        VOUCHER_NAME: f.voucherType?.name || "Standard Document",
+        voucherName: f.voucherType?.name || "Standard Document",
+        SUBMITTED_BY: creator,
+        createdBy: creator,
+        PROGRESS: `${f.signaturesDone} / ${total} Signed`,
+        progress: `${f.signaturesDone} / ${total}`,
+        isUploader: f.createdById === employeeId,
+      };
+    });
 
     return success(res, formatted, "Approved files fetched");
   } catch (err) {
@@ -845,7 +1114,7 @@ exports.declinedFilesPerUser = async (req, res) => {
   }
 };
 
-// 15. UNSIGNED SAVED FILES PER USER
+// 15. UNSIGNED SAVED FILES PER USER (DRAFTS NOT YET FORWARDED)
 exports.unsignedSavedFilesPerUser = async (req, res) => {
   const employeeId = res.locals.id || req.employeeId;
   const organizationId = req.organizationId || res.locals.organizationId;
@@ -857,9 +1126,13 @@ exports.unsignedSavedFilesPerUser = async (req, res) => {
         organizationId: organizationId || undefined,
         deletedAt: null,
         isSignedByAll: false,
+        signedByUploader: false,
         signatureLogs: {
           none: {
-            stepOrder: { gte: 2 },
+            OR: [
+              { status: "PENDING" },
+              { stepOrder: { gte: 2 } },
+            ],
           },
         },
       },
@@ -967,19 +1240,57 @@ exports.getFiles = async (req, res) => {
 // 18. SEND FILE TO RECIPIENT
 exports.sendFileTo = async (req, res) => {
   const { id } = req.params;
-  const { sendTo } = req.body;
+  const sendTo = req.sendTo || req.body?.sendTo;
   const organizationId = req.organizationId || res.locals.organizationId;
+  const employeeId = res.locals.id || req.employeeId;
 
   if (!sendTo) {
     return error(res, "Recipient ID (sendTo) is required", 400);
   }
 
+  if (sendTo === employeeId) {
+    return error(res, "You cannot forward the document to yourself", 400);
+  }
+
   try {
-    // Determine the next step order
-    const existingLogs = await prisma.signatureLog.count({
-      where: { fileId: id },
+    const file = await prisma.file.findUnique({
+      where: { id },
+      include: {
+        signatureLogs: true,
+      },
     });
-    const nextStep = existingLogs + 1;
+
+    if (!file) {
+      return error(res, "File not found", 404);
+    }
+
+    // Check if recipient is uploader and uploader already signed
+    if (file.createdById === sendTo && file.signedByUploader) {
+      return error(res, "The selected recipient has already signed this document once and cannot sign again", 400);
+    }
+
+    // Check if recipient has already signed in signatureLogs
+    const alreadySigned = file.signatureLogs.find(
+      (log) => log.employeeId === sendTo && log.status === "SIGNED"
+    );
+    if (alreadySigned) {
+      return error(res, "The selected recipient has already signed this document once and cannot sign again", 400);
+    }
+
+    // Check if recipient is already pending
+    const alreadyPending = file.signatureLogs.find(
+      (log) => log.employeeId === sendTo && log.status === "PENDING"
+    );
+    if (alreadyPending) {
+      return error(res, "The selected recipient is already assigned as the next signer", 400);
+    }
+
+    // Find highest existing step order to reliably determine next step number
+    const maxLog = file.signatureLogs.reduce(
+      (max, log) => (log.stepOrder > max ? log.stepOrder : max),
+      file.signedByUploader ? 1 : 0
+    );
+    const nextStep = maxLog + 1;
 
     await prisma.signatureLog.upsert({
       where: {
@@ -990,7 +1301,7 @@ exports.sendFileTo = async (req, res) => {
         },
       },
       create: {
-        organizationId,
+        organizationId: organizationId || file.organizationId,
         fileId: id,
         stepOrder: nextStep,
         employeeId: sendTo,
@@ -1001,7 +1312,25 @@ exports.sendFileTo = async (req, res) => {
       },
     });
 
-    return success(res, { fileId: id, sendTo }, "File sent successfully to recipient");
+    const sender = await prisma.employee.findUnique({
+      where: { id: employeeId },
+      select: { firstName: true, lastName: true },
+    });
+    const senderName = sender
+      ? `${sender.firstName || ""} ${sender.lastName || ""}`.trim()
+      : "A colleague";
+
+    notificationService.createNotification({
+      organizationId: organizationId || file.organizationId,
+      recipientId: sendTo,
+      senderId: employeeId,
+      fileId: id,
+      type: "ASSIGNED",
+      title: "Action Required: Signature Requested",
+      message: `${senderName} assigned ${file.fileName} to you for signature.`,
+    }).catch((err) => console.error("Error sending assignment notification:", err.message));
+
+    return success(res, { fileId: id, sendTo, nextStep }, "File sent successfully to recipient");
   } catch (err) {
     console.error("Error in sendFileTo:", err);
     return error(res, "Internal Server Error", 500);
@@ -1010,65 +1339,178 @@ exports.sendFileTo = async (req, res) => {
 
 exports.sendingFile = exports.sendFileTo;
 
-// 19. GET SENT FILES WITH NEXT SIGNER STATUS
+// 19. GET SENT FILES WITH PROGRESS & CURRENT SIGNER STATUS
 exports.getSentFiles = async (req, res) => {
   const employeeId = res.locals.id || req.employeeId;
   const organizationId = req.organizationId || res.locals.organizationId;
 
   try {
-    // Find all files where the user signed
-    const mySignedLogs = await prisma.signatureLog.findMany({
+    // Files currently in flight (not signed by all, not rejected)
+    // where user is either the uploader OR an intermediate signer who signed
+    const sentFiles = await prisma.file.findMany({
       where: {
-        employeeId,
-        status: "SIGNED",
         organizationId: organizationId || undefined,
-      },
-      include: {
-        file: {
-          include: {
+        deletedAt: null,
+        isSignedByAll: false,
+        status: { not: "REJECTED" },
+        OR: [
+          {
+            // Uploader who has sent/forwarded the file
+            createdById: employeeId,
+            OR: [
+              { signedByUploader: true },
+              { signaturesDone: { gt: 0 } },
+              { signatureLogs: { some: {} } },
+            ],
+          },
+          {
+            // Intermediate signer who has signed this file
             signatureLogs: {
-              where: {
-                employeeId: { not: employeeId },
+              some: {
+                employeeId,
+                status: "SIGNED",
               },
-              include: { employee: true },
-              orderBy: { stepOrder: "asc" },
             },
           },
+        ],
+      },
+      include: {
+        createdBy: true,
+        voucherType: true,
+        signatureLogs: {
+          include: { employee: true },
+          orderBy: { stepOrder: "asc" },
         },
       },
+      orderBy: { updatedAt: "desc" },
     });
 
-    const formatted = [];
-    mySignedLogs.forEach((log) => {
-      if (!log.file || log.file.deletedAt) return;
-      // Get the next signer in the ladder
-      const nextLog = log.file.signatureLogs[0];
-      if (nextLog) {
-        formatted.push({
-          FILE_ID: log.file.id,
-          id: log.file.id,
-          FILE_NAME: log.file.fileName,
-          fileName: log.file.fileName,
-          EMPLOYEE_ID: nextLog.employeeId,
-          employeeId: nextLog.employeeId,
-          EMPLOYEE_NAME: nextLog.employee
-            ? `${nextLog.employee.firstName || ""} ${nextLog.employee.lastName || ""}`.trim()
-            : "Colleague",
-          NextUserTime: nextLog.signedAt || nextLog.createdAt,
-          NextUserStatus: nextLog.status === "PENDING" ? 0 : nextLog.status === "SIGNED" ? 1 : 2,
-          NextUserStatusText:
-            nextLog.status === "PENDING"
-              ? "In Progress"
-              : nextLog.status === "SIGNED"
-              ? "Approved"
-              : "Declined",
-        });
+    const formatted = sentFiles.map((file) => {
+      const totalRequired = file.voucherType?.signaturesRequired || 1;
+      const signaturesDone = file.signaturesDone || 0;
+
+      // Find who is currently signing or who will sign next
+      const pendingLog = file.signatureLogs.find((l) => l.status === "PENDING");
+      let currentSignerName = "Awaiting Next Signer";
+      let statusText = "In Progress";
+
+      if (pendingLog?.employee) {
+        currentSignerName = `${pendingLog.employee.firstName || ""} ${pendingLog.employee.lastName || ""}`.trim();
+        statusText = `Signing Now (Step ${pendingLog.stepOrder})`;
+      } else if (signaturesDone < totalRequired) {
+        currentSignerName = "Awaiting Assignment";
+        statusText = "Pending Next Signer";
       }
+
+      return {
+        id: file.id,
+        FILE_ID: file.id,
+        fileName: file.fileName,
+        FILE_NAME: file.fileName,
+        voucherName: file.voucherType?.name || "Standard Document",
+        VOUCHER_NAME: file.voucherType?.name || "Standard Document",
+        employeeName: currentSignerName,
+        EMPLOYEE_NAME: currentSignerName,
+        currentSigner: currentSignerName,
+        CURRENT_SIGNER: currentSignerName,
+        progress: `${signaturesDone} / ${totalRequired}`,
+        PROGRESS: `${signaturesDone} / ${totalRequired} Signed`,
+        signaturesDone,
+        signaturesRequired: totalRequired,
+        NextUserStatusText: statusText,
+        statusText,
+        NextUserTime: file.updatedAt || file.createdAt,
+        SENT_ON: file.createdAt,
+        isUploader: file.createdById === employeeId,
+      };
     });
 
     return success(res, formatted, "Sent files tracked successfully");
   } catch (err) {
     console.error("Error in getSentFiles:", err);
     return error(res, "Internal Server Error", 500);
+  }
+};
+
+// 20. MODIFY PDF PAGES (ROTATE, REORDER, DELETE)
+exports.modifyPdfPages = async (req, res) => {
+  const { id } = req.params;
+  const { pageOrder, rotations, deletedPages } = req.body;
+  const organizationId = req.organizationId || res.locals.organizationId;
+
+  try {
+    const file = await prisma.file.findFirst({
+      where: {
+        id,
+        organizationId: organizationId || undefined,
+        deletedAt: null,
+      },
+    });
+
+    if (!file) {
+      return error(res, "File not found", 404);
+    }
+
+    // Load PDF buffer from storage
+    const buffer = await storageService.getFileBuffer(file.storageKey);
+    const srcDoc = await PDFDocument.load(buffer);
+    const totalPages = srcDoc.getPageCount();
+
+    // Determine target page indices (0-based)
+    let targetIndices = [];
+    if (Array.isArray(pageOrder) && pageOrder.length > 0) {
+      targetIndices = pageOrder
+        .map((num) => parseInt(num, 10) - 1)
+        .filter((idx) => idx >= 0 && idx < totalPages);
+    } else {
+      targetIndices = Array.from({ length: totalPages }, (_, i) => i);
+    }
+
+    // Filter out deleted pages (1-based)
+    if (Array.isArray(deletedPages) && deletedPages.length > 0) {
+      const deletedSet = new Set(deletedPages.map((num) => parseInt(num, 10) - 1));
+      targetIndices = targetIndices.filter((idx) => !deletedSet.has(idx));
+    }
+
+    if (targetIndices.length === 0) {
+      return error(res, "Cannot delete all pages from document", 400);
+    }
+
+    // Create new PDF doc with target pages
+    const dstDoc = await PDFDocument.create();
+    const copiedPages = await dstDoc.copyPages(srcDoc, targetIndices);
+
+    copiedPages.forEach((page, newIndex) => {
+      const originalPageNumber = targetIndices[newIndex] + 1;
+      if (rotations && rotations[originalPageNumber]) {
+        const deg = parseInt(rotations[originalPageNumber], 10);
+        const currentAngle = (page.getRotation && page.getRotation().angle) ? page.getRotation().angle : 0;
+        page.setRotation(degrees((currentAngle + deg) % 360));
+      }
+      dstDoc.addPage(page);
+    });
+
+    const modifiedBytes = await dstDoc.save();
+
+    // Upload back to storage
+    await storageService.uploadFile({
+      storageKey: file.storageKey,
+      buffer: Buffer.from(modifiedBytes),
+      mimeType: "application/pdf",
+    });
+
+    // Update file updated timestamp and size
+    await prisma.file.update({
+      where: { id },
+      data: {
+        fileSizeBytes: modifiedBytes.length,
+        updatedAt: new Date(),
+      },
+    });
+
+    return success(res, { totalPages: targetIndices.length }, "PDF pages successfully modified");
+  } catch (err) {
+    console.error("Error modifying PDF pages:", err);
+    return error(res, "Failed to modify PDF pages: " + err.message, 500);
   }
 };

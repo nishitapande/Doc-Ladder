@@ -14,6 +14,7 @@ router.post(
   userController.registerUser
 );
 router.post("/login", corsMiddleware, userController.loginUser);
+router.post("/logout", corsMiddleware, userController.logoutUser);
 router.post("/forgot-password", corsMiddleware, userController.forgotPassword);
 router.post(
   "/reset-password/:resetToken",
@@ -41,6 +42,24 @@ router.get(
   authMiddleware.protect,
   authMiddleware.isAdmin,
   userController.getAllEmployees
+);
+
+//GET SINGLE EMPLOYEE (ADMIN)
+router.get(
+  "/employee/:id",
+  corsMiddleware,
+  authMiddleware.protect,
+  authMiddleware.isAdmin,
+  userController.getEmployeeById
+);
+
+//UPDATE AN EMPLOYEE (ADMIN)
+router.patch(
+  "/updateemployee/:id",
+  corsMiddleware,
+  authMiddleware.protect,
+  authMiddleware.isAdmin,
+  userController.updateEmployee
 );
 
 //DELETE AN EMPLOYEE

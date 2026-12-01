@@ -1,8 +1,13 @@
 import React, { useContext, useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
+import { Container, Box, Typography, Tabs, Tab } from "@mui/material";
+import BookmarkBorderIcon from "@mui/icons-material/BookmarkBorder";
+import SendOutlinedIcon from "@mui/icons-material/SendOutlined";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
+import HighlightOffIcon from "@mui/icons-material/HighlightOff";
+
 import AuthContext from "../Context";
 import SavedFiles from "../components/SavedFiles";
-// import ViewFileCreatedByUserPage from "../components/ViewFileCreatedByUserPage";
 import ApprovedFiles from "../components/ApprovedFiles";
 import DeclinedFiles from "../components/DeclinedFiles";
 import ViewFileSentByUser from "../components/ViewFileSentByUser";
@@ -13,7 +18,7 @@ const UserFilePage = () => {
   const [activeComponent, setActiveComponent] = useState("Saved Files");
 
   useEffect(() => {
-    if (!isAuthenticated || isAuthenticated === false) {
+    if (!isAuthenticated) {
       navigate("/login");
     }
   }, [isAuthenticated, navigate]);
@@ -28,54 +33,68 @@ const UserFilePage = () => {
         return <ApprovedFiles />;
       case "Declined":
         return <DeclinedFiles />;
+      default:
+        return <SavedFiles />;
     }
   };
+
   return (
-    <div className="top-margin">
-      <div className="tabs-container">
-        <div className="tabs-wrapper">
-          <ul className="tabs-list">
-            <li
-              className={`tabs-item ${
-                activeComponent === "Saved Files" ? "active" : ""
-              }`}
-              onClick={() => setActiveComponent("Saved Files")}
-            >
-              {" "}
-              Saved Files
-            </li>
-            <li
-              className={`tabs-item ${
-                activeComponent === "Send" ? "active" : ""
-              }`}
-              onClick={() => setActiveComponent("Send")}
-            >
-              {" "}
-              Files Sent
-            </li>
-            <li
-              className={`tabs-item ${
-                activeComponent === "Approved" ? "active" : ""
-              }`}
-              onClick={() => setActiveComponent("Approved")}
-            >
-              {" "}
-              Approved Files
-            </li>
-            <li
-              className={`tabs-item ${
-                activeComponent === "Declined" ? "active" : ""
-              }`}
-              onClick={() => setActiveComponent("Declined")}
-            >
-              {" "}
-              Declined Files
-            </li>
-          </ul>
-        </div>
-      </div>
-      <div>{renderComponent()}</div>
-    </div>
+    <Container maxWidth="lg" sx={{ py: 4 }}>
+      {/* PAGE HEADER */}
+      <Box sx={{ mb: 3 }}>
+        <Typography variant="h4" fontWeight={800} sx={{ letterSpacing: "-0.02em", mb: 0.5 }}>
+          My Documents
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Manage your saved drafts, track documents sent for approval, and review audit history.
+        </Typography>
+      </Box>
+
+      {/* MODERN TABS */}
+      <Box sx={{ borderBottom: 1, borderColor: "divider", mb: 3 }}>
+        <Tabs
+          value={activeComponent}
+          onChange={(e, val) => setActiveComponent(val)}
+          sx={{
+            "& .MuiTab-root": {
+              textTransform: "none",
+              fontWeight: 600,
+              fontSize: "0.875rem",
+              minHeight: 48,
+              mr: 2,
+            },
+          }}
+        >
+          <Tab
+            value="Saved Files"
+            icon={<BookmarkBorderIcon sx={{ fontSize: 18 }} />}
+            label="Saved Files"
+            iconPosition="start"
+          />
+          <Tab
+            value="Send"
+            icon={<SendOutlinedIcon sx={{ fontSize: 18 }} />}
+            label="Sent for Approval"
+            iconPosition="start"
+          />
+          <Tab
+            value="Approved"
+            icon={<CheckCircleOutlineIcon sx={{ fontSize: 18 }} />}
+            label="Approved Files"
+            iconPosition="start"
+          />
+          <Tab
+            value="Declined"
+            icon={<HighlightOffIcon sx={{ fontSize: 18 }} />}
+            label="Declined Files"
+            iconPosition="start"
+          />
+        </Tabs>
+      </Box>
+
+      {/* TAB CONTENT */}
+      <Box>{renderComponent()}</Box>
+    </Container>
   );
 };
 

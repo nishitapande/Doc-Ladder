@@ -5,6 +5,7 @@ import { baseURL } from "../baseURL";
 import ReusableTable from "./ReusableTable";
 import SearchBar from "./SearchBar";
 import SelectManager from "./SelectManager";
+import { useNotification } from "../context/NotificationContext";
 
 const columns = [
   {
@@ -32,6 +33,7 @@ const SavedFiles = () => {
   const [selectedRow, setSelectedRow] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
+  const { notify, confirm } = useNotification();
   const navigate = useNavigate();
   const refreshData = useCallback(() => {
     setRefreshKey((prevKey) => prevKey + 1);
@@ -62,12 +64,12 @@ const SavedFiles = () => {
       );
 
       if (result.status === 200) {
-        alert("File sent successfully!!");
+        notify.success("Document forwarded for approval successfully!");
         refreshData();
       }
     } catch (error) {
       console.log("Error in sending file to manager: ", error);
-      alert("Error in sending file. Please try again later");
+      notify.error("Error in forwarding file. Please try again later");
     }
 
     handleCloseManagerDialog();
@@ -83,10 +85,14 @@ const SavedFiles = () => {
       color: "Blue",
       disabled: (row) => row.SIGNED_BY_UPLOADER === true,
       handler: async (row) => {
-        const result = await axios.patch(`${baseURL}/files/${row.FILE_ID}`);
-        if (result.status === 200) {
-          alert("File signed successfully!!");
-          refreshData();
+        try {
+          const result = await axios.patch(`${baseURL}/files/${row.FILE_ID}`, {}, { withCredentials: true });
+          if (result.status === 200) {
+            notify.success("Document signed successfully!");
+            refreshData();
+          }
+        } catch (err) {
+          notify.error("Failed to sign document: " + (err.response?.data?.message || err.message));
         }
       },
     },
@@ -100,9 +106,21 @@ const SavedFiles = () => {
       label: "Delete",
       color: "Red",
       handler: async (row) => {
-        await axios.delete(`${baseURL}/files/deletefile/${row.FILE_ID}`);
-        alert("File deleted!!");
-        refreshData();
+        const ok = await confirm({
+          title: "Delete Draft",
+          message: `Are you sure you want to delete ${row.FILE_NAME || "this file"}? This action cannot be undone.`,
+          confirmText: "Delete Draft",
+          severity: "error",
+        });
+        if (!ok) return;
+
+        try {
+          await axios.delete(`${baseURL}/files/deletefile/${row.FILE_ID}`, { withCredentials: true });
+          notify.success("Draft deleted successfully");
+          refreshData();
+        } catch (err) {
+          notify.error("Failed to delete draft: " + (err.response?.data?.message || err.message));
+        }
       },
     },
   ];

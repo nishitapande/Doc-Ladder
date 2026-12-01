@@ -217,6 +217,17 @@ exports.loginUser = async (req, res) => {
   }
 };
 
+// LOGOUT USER
+exports.logoutUser = async (req, res) => {
+  res.clearCookie("token", {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+  });
+  return success(res, null, "Logged out successfully");
+};
+
 // FORGOT PASSWORD
 exports.forgotPassword = async (req, res) => {
   const { email: rawEmail } = req.body;
@@ -388,6 +399,138 @@ exports.deleteEmployee = async (req, res) => {
     return success(res, null, "Employee deleted successfully");
   } catch (err) {
     console.error("Delete employee failed:", err);
+    return error(res, "Internal Server Error", 500);
+  }
+};
+
+// GET SINGLE EMPLOYEE DETAILS BY ID (FOR ADMIN EDIT)
+exports.getEmployeeById = async (req, res) => {
+  const { id } = req.params;
+  const organizationId = req.organizationId || res.locals.organizationId;
+  try {
+    const emp = await prisma.employee.findFirst({
+      where: {
+        id,
+        organizationId: organizationId || undefined,
+        deletedAt: null,
+      },
+      include: {
+        department: true,
+        manager: true,
+      },
+    });
+
+    if (!emp) {
+      return error(res, "Employee not found", 404);
+    }
+
+    const payload = {
+      ...formatEmployeeResponse(emp),
+      departmentName: emp.department?.name || "Not Assigned",
+      DEPARTMENT_NAME: emp.department?.name || "Not Assigned",
+      managerName: emp.manager
+        ? `${emp.manager.firstName || ""} ${emp.manager.lastName || ""}`.trim()
+        : "None",
+      MANAGER_NAME: emp.manager
+        ? `${emp.manager.firstName || ""} ${emp.manager.lastName || ""}`.trim()
+        : "None",
+    };
+
+    return success(res, payload, "Employee fetched successfully");
+  } catch (err) {
+    console.error("Get employee by id failed:", err);
+    return error(res, "Internal Server Error", 500);
+  }
+};
+
+// UPDATE AN EMPLOYEE (ADMIN)
+exports.updateEmployee = async (req, res) => {
+  const { id } = req.params;
+  const organizationId = req.organizationId || res.locals.organizationId;
+  const {
+    firstName,
+    middleName,
+    lastName,
+    email: rawEmail,
+    password,
+    gender,
+    address,
+    designation,
+    role,
+    isAdmin,
+    departmentId,
+    managerId,
+  } = req.body;
+
+  try {
+    const existing = await prisma.employee.findFirst({
+      where: {
+        id,
+        organizationId: organizationId || undefined,
+        deletedAt: null,
+      },
+    });
+
+    if (!existing) {
+      return error(res, "Employee not found", 404);
+    }
+
+    if (rawEmail) {
+      const normalizedEmail = rawEmail.toLowerCase().trim();
+      const emailConflict = await prisma.employee.findFirst({
+        where: {
+          email: normalizedEmail,
+          id: { not: id },
+          deletedAt: null,
+        },
+      });
+      if (emailConflict) {
+        return error(res, "Email already in use by another employee", 400);
+      }
+    }
+
+    if (managerId && managerId === id) {
+      return error(res, "An employee cannot be their own manager", 400);
+    }
+
+    const updateData = {};
+    if (firstName !== undefined && firstName !== null) updateData.firstName = firstName.trim();
+    if (middleName !== undefined) updateData.middleName = middleName && middleName.trim() ? middleName.trim() : null;
+    if (lastName !== undefined && lastName !== null) updateData.lastName = lastName.trim();
+    if (rawEmail !== undefined && rawEmail !== null) updateData.email = rawEmail.toLowerCase().trim();
+    if (gender !== undefined && gender !== null) updateData.gender = gender;
+    if (address !== undefined) updateData.address = address && address.trim() ? address.trim() : null;
+    if (designation !== undefined) updateData.designation = designation && designation.trim() ? designation.trim() : null;
+
+    if (departmentId !== undefined) {
+      updateData.departmentId = departmentId && departmentId !== "" && departmentId !== "0" && departmentId !== "none" ? departmentId : null;
+    }
+    if (managerId !== undefined) {
+      updateData.managerId = managerId && managerId !== "" && managerId !== "0" && managerId !== "none" ? managerId : null;
+    }
+
+    if (role !== undefined && ["SUPER_ADMIN", "ORG_ADMIN", "MANAGER", "EMPLOYEE"].includes(role)) {
+      updateData.role = role;
+    } else if (isAdmin !== undefined) {
+      updateData.role = isAdmin ? "ORG_ADMIN" : "EMPLOYEE";
+    }
+
+    if (password && password.trim().length > 0) {
+      updateData.passwordHash = await bcrypt.hash(password.trim(), 12);
+    }
+
+    const updated = await prisma.employee.update({
+      where: { id },
+      data: updateData,
+      include: {
+        department: true,
+        manager: true,
+      },
+    });
+
+    return success(res, formatEmployeeResponse(updated), "Employee updated successfully");
+  } catch (err) {
+    console.error("Update employee failed:", err);
     return error(res, "Internal Server Error", 500);
   }
 };

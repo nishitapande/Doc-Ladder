@@ -1,8 +1,9 @@
 import React, { useContext, useEffect, useState } from "react";
 import {
   Box,
+  Card,
+  Grid,
   FormControl,
-  Stack,
   InputLabel,
   Typography,
   FormHelperText,
@@ -14,14 +15,16 @@ import {
   Button,
   Select,
   MenuItem,
+  CircularProgress,
+  Alert,
 } from "@mui/material";
-
-import CloudUploadOutlinedIcon from "@mui/icons-material/CloudUploadOutlined";
-
+import CloudUploadIcon from "@mui/icons-material/CloudUpload";
+import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
+import CloseIcon from "@mui/icons-material/Close";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import axios from "axios";
 
 import { baseURL } from "../baseURL";
-
 import AuthContext from "../Context";
 
 const UploadFile = () => {
@@ -37,10 +40,12 @@ const UploadFile = () => {
   const [departemntId, setDepartmentId] = useState(userDeptId);
   const [remarks, setRemarks] = useState("");
   const [errors, setErrors] = useState({});
-  const [fileUploadValue, setFileUploadValue] = useState(0);
+  const [fileUploadValue, setFileUploadValue] = useState(3); // default to Sign & Forward
   const [sendToEmployeeId, setSendToEmployeeId] = useState(userManagerId);
-  const [openSelectManager, setOpenSelectManager] = useState(false);
   const [managers, setManagers] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [successMessage, setSuccessMessage] = useState("");
+  const [isDragOver, setIsDragOver] = useState(false);
 
   useEffect(() => {
     if (userDeptId && !departemntId) {
@@ -49,16 +54,22 @@ const UploadFile = () => {
     if (userManagerId && !sendToEmployeeId) {
       setSendToEmployeeId(userManagerId);
     }
-  }, [userDeptId, userManagerId]);
+  }, [userDeptId, userManagerId, departemntId, sendToEmployeeId]);
 
   useEffect(() => {
+    let isCancelled = false;
+
     const getDepartments = async () => {
       try {
-        const res = await axios.get(`${baseURL}/departments/alldepartments`);
+        const res = await axios.get(`${baseURL}/departments/alldepartments`, {
+          withCredentials: true,
+        });
         const depts = res.data.data || res.data.recordsets?.[0] || res.data || [];
-        setDepartments(depts);
-        if (!departemntId && depts.length > 0) {
-          setDepartmentId(userDeptId || depts[0].DEPARTMENT_ID || depts[0].id);
+        if (!isCancelled) {
+          setDepartments(depts);
+          if (!departemntId && depts.length > 0) {
+            setDepartmentId(userDeptId || depts[0].DEPARTMENT_ID || depts[0].id);
+          }
         }
       } catch (error) {
         console.error(error);
@@ -67,8 +78,12 @@ const UploadFile = () => {
 
     const getVouchers = async () => {
       try {
-        const res = await axios.get(`${baseURL}/vouchers/getvouchers`);
-        setVouchers(res.data.data || res.data.recordsets?.[0] || res.data || []);
+        const res = await axios.get(`${baseURL}/vouchers/getvouchers`, {
+          withCredentials: true,
+        });
+        if (!isCancelled) {
+          setVouchers(res.data.data || res.data.recordsets?.[0] || res.data || []);
+        }
       } catch (error) {
         console.error(error);
       }
@@ -76,8 +91,12 @@ const UploadFile = () => {
 
     const getManagers = async () => {
       try {
-        const res = await axios.get(`${baseURL}/users/employeesname`);
-        setManagers(res.data.data || res.data.recordsets?.[0] || res.data || []);
+        const res = await axios.get(`${baseURL}/users/employeesname`, {
+          withCredentials: true,
+        });
+        if (!isCancelled) {
+          setManagers(res.data.data || res.data.recordsets?.[0] || res.data || []);
+        }
       } catch (error) {
         console.error(error);
       }
@@ -86,24 +105,31 @@ const UploadFile = () => {
     getDepartments();
     getVouchers();
     getManagers();
-  }, [userDeptId]);
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [userDeptId, departemntId]);
 
   const validateForm = () => {
     let errs = {};
-    if (!file) errs.file = "File is required";
-    if (!fileName) errs.fileName = "File name is required";
-    if (!departemntId) errs.departmentId = "Department is required";
-    if (!voucherId) errs.voucherId = "Voucher is required";
-    if (fileUploadValue === 0) errs.fileUploadValue = "Type of upload is required";
-    if (fileUploadValue === 3 && !sendToEmployeeId) errs.sendToEmployeeId = "Recipient manager is required";
+    if (!file) errs.file = "Please select a PDF document";
+    if (!fileName) errs.fileName = "Document name is required";
+    if (!departemntId) errs.departmentId = "Please select a department";
+    if (!voucherId) errs.voucherId = "Please select a voucher type";
+    if (fileUploadValue === 0) errs.fileUploadValue = "Upload action is required";
+    if (fileUploadValue === 3 && !sendToEmployeeId)
+      errs.sendToEmployeeId = "Please select a recipient manager";
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
 
   const uploadFileHandler = async (e) => {
     e.preventDefault();
+    setSuccessMessage("");
     if (!validateForm()) return;
 
+    setLoading(true);
     const formData = new FormData();
     formData.append("file", file);
     formData.append("fileName", fileName);
@@ -117,303 +143,299 @@ const UploadFile = () => {
 
     try {
       const res = await axios.post(`${baseURL}/files/uploadfile`, formData, {
-        headers: {
-          "Content-Type": "multipart/form-data",
-        },
+        headers: { "Content-Type": "multipart/form-data" },
+        withCredentials: true,
       });
+
       if (res.status === 200 || res.status === 201) {
-        alert("File uploaded successfully");
+        setSuccessMessage("Document uploaded and initiated into approval ladder successfully!");
         setFile(null);
         setFileName("");
-        setDepartmentId(userDeptId || "");
         setVoucherId("");
         setRemarks("");
-        setFileUploadValue(0);
-        setSendToEmployeeId(userManagerId || "");
         setErrors({});
       }
     } catch (error) {
       console.error(error);
-      const msg = error.response?.data?.message || error.response?.data?.error || "Failed to upload file";
-      alert("Failed to upload file: " + msg);
+      const msg =
+        error.response?.data?.message ||
+        error.response?.data?.error ||
+        "Failed to upload document";
+      setErrors({ form: msg });
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleFileChange = (e) => {
-    const selectedFile = e.target.files[0];
+  const handleFileSelection = (selectedFile) => {
     if (selectedFile) {
+      if (selectedFile.type !== "application/pdf" && !selectedFile.name.endsWith(".pdf")) {
+        setErrors({ file: "Only PDF documents are supported" });
+        return;
+      }
       setFile(selectedFile);
-      setFileName(selectedFile.name);
+      setFileName(selectedFile.name.replace(/\.pdf$/i, ""));
+      setErrors((prev) => ({ ...prev, file: null }));
     }
   };
 
-  const handleRadioChange = (e) => {
-    const value = parseInt(e.target.value, 10);
-    setFileUploadValue(value);
-    if (value === 3) {
-      setOpenSelectManager(true);
-    } else {
-      setOpenSelectManager(false);
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      handleFileSelection(e.dataTransfer.files[0]);
     }
   };
 
-  const handleSelectManagerChange = (e) => {
-    setSendToEmployeeId(e.target.value);
-  };
   return (
-    <div>
+    <Card sx={{ p: 4, borderRadius: 3 }}>
+      {successMessage && (
+        <Alert severity="success" sx={{ mb: 3 }} icon={<CheckCircleIcon />}>
+          {successMessage}
+        </Alert>
+      )}
+
+      {errors.form && (
+        <Alert severity="error" sx={{ mb: 3 }}>
+          {errors.form}
+        </Alert>
+      )}
+
       <form onSubmit={uploadFileHandler}>
-        <Box
-          sx={{
-            "& > :not(style)": {
-              m: 1,
-              width: { xs: "100%", sm: "82ch" },
-            },
-          }}
-        >
-          <Box
-            sx={{
-              "& > :not(style)": {
-                m: 1,
-                width: { xs: "100%", sm: "82ch" },
-              },
-            }}
-          >
+        <Grid container spacing={3}>
+          {/* DRAG AND DROP ZONE */}
+          <Grid item xs={12}>
             <Box
-              className="file-upload"
-              sx={{
-                textAlign: { xs: "center", sm: "center" },
-                "& > :not(style)": {
-                  m: 1,
-                  width: { xs: "100%", sm: "auto" },
-                },
-                p: { xs: 1, sm: 2 },
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragOver(true);
               }}
-              style={{
-                marginTop: "30px",
+              onDragLeave={() => setIsDragOver(false)}
+              onDrop={handleDrop}
+              sx={{
+                border: "2px dashed",
+                borderColor: isDragOver ? "#2563eb" : errors.file ? "#ef4444" : "#cbd5e1",
+                backgroundColor: isDragOver ? "#eff6ff" : "#f8fafc",
+                borderRadius: 3,
+                p: 4,
+                textAlign: "center",
+                cursor: "pointer",
+                transition: "all 0.2s ease",
+                position: "relative",
+                "&:hover": {
+                  borderColor: "#2563eb",
+                  backgroundColor: "#eff6ff",
+                },
               }}
             >
-              {file ? (
-                <Typography variant="subtitle2">
-                  Selected file: {fileName}
-                </Typography>
-              ) : (
-                <>
-                  <CloudUploadOutlinedIcon />
-                  <h3>Click box to upload</h3>
-                </>
-              )}
               <input
                 type="file"
-                accept=".pdf"
-                name="file"
-                required
-                onChange={handleFileChange}
+                accept=".pdf,application/pdf"
+                id="pdf-file-input"
+                style={{
+                  position: "absolute",
+                  top: 0,
+                  left: 0,
+                  width: "100%",
+                  height: "100%",
+                  opacity: 0,
+                  cursor: "pointer",
+                }}
+                onChange={(e) => handleFileSelection(e.target.files[0])}
               />
-              {errors.file && (
-                <FormHelperText error> {errors.file} </FormHelperText>
+
+              {file ? (
+                <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 2 }}>
+                  <PictureAsPdfIcon sx={{ fontSize: 40, color: "#ef4444" }} />
+                  <Box sx={{ textAlign: "left" }}>
+                    <Typography variant="subtitle1" fontWeight={700}>
+                      {file.name}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {(file.size / (1024 * 1024)).toFixed(2)} MB • Ready to upload
+                    </Typography>
+                  </Box>
+                  <Button
+                    size="small"
+                    variant="text"
+                    color="inherit"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setFile(null);
+                      setFileName("");
+                    }}
+                    sx={{ minWidth: "auto", p: 0.5, ml: 2, zIndex: 2 }}
+                  >
+                    <CloseIcon fontSize="small" />
+                  </Button>
+                </Box>
+              ) : (
+                <Box sx={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 1 }}>
+                  <CloudUploadIcon sx={{ fontSize: 48, color: "#94a3b8" }} />
+                  <Typography variant="subtitle1" fontWeight={700}>
+                    Click or drag PDF here to upload
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    Supports high-resolution PDF documents up to 25 MB
+                  </Typography>
+                </Box>
               )}
             </Box>
-          </Box>
-          <Box
-            sx={{
-              "& > :not(style)": {
-                m: 1,
-                width: { xs: "100%", sm: "82ch" },
-              },
-            }}
-            noValidate
-            autoComplete="off"
-          >
+            {errors.file && (
+              <FormHelperText error sx={{ mt: 1, ml: 1 }}>
+                {errors.file}
+              </FormHelperText>
+            )}
+          </Grid>
+
+          {/* DOCUMENT NAME */}
+          <Grid item xs={12} sm={6}>
             <TextField
-              variant="outlined"
-              name="fileName"
-              label="File Name"
+              fullWidth
+              size="small"
+              label="Document Title"
               value={fileName}
-              diables
+              onChange={(e) => setFileName(e.target.value)}
               error={!!errors.fileName}
               helperText={errors.fileName}
+              required
             />
-          </Box>
-          <Stack direction={{ xs: "column", sm: "row" }}>
-            <Box
-              sx={{
-                "& > :not(style)": {
-                  m: 1,
-                  width: { xs: "100%", sm: "40ch" },
-                },
-              }}
-            >
-              <FormControl
-                variant="outlined"
-                fullWidth
-                error={!!errors.departmentId}
+          </Grid>
+
+          {/* VOUCHER / DOCUMENT TYPE */}
+          <Grid item xs={12} sm={6}>
+            <FormControl fullWidth size="small" error={!!errors.voucherId} required>
+              <InputLabel>Voucher / Document Type</InputLabel>
+              <Select
+                value={voucherId}
+                label="Voucher / Document Type"
+                onChange={(e) => setVoucherId(e.target.value)}
               >
-                <InputLabel>Department</InputLabel>
+                <MenuItem value="" disabled>
+                  Select Document Voucher
+                </MenuItem>
+                {vouchers.map((v) => (
+                  <MenuItem key={v.VOUCHER_ID || v.id} value={v.VOUCHER_ID || v.id}>
+                    {v.VOUCHER_NAME || v.name} ({v.SIGNATURES_REQUIRED || v.signaturesRequired || 1} sigs)
+                  </MenuItem>
+                ))}
+              </Select>
+              {errors.voucherId && <FormHelperText>{errors.voucherId}</FormHelperText>}
+            </FormControl>
+          </Grid>
+
+          {/* DEPARTMENT */}
+          <Grid item xs={12} sm={6}>
+            <FormControl fullWidth size="small" error={!!errors.departmentId} required>
+              <InputLabel>Department</InputLabel>
+              <Select
+                value={departemntId}
+                label="Department"
+                onChange={(e) => setDepartmentId(e.target.value)}
+              >
+                <MenuItem value="" disabled>
+                  Select Department
+                </MenuItem>
+                {departments.map((d) => (
+                  <MenuItem key={d.DEPARTMENT_ID || d.id} value={d.DEPARTMENT_ID || d.id}>
+                    {d.DEPARTMENT_NAME || d.name}
+                  </MenuItem>
+                ))}
+              </Select>
+              {errors.departmentId && <FormHelperText>{errors.departmentId}</FormHelperText>}
+            </FormControl>
+          </Grid>
+
+          {/* RECIPIENT (IF SIGN & FORWARD) */}
+          {fileUploadValue === 3 && (
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth size="small" error={!!errors.sendToEmployeeId} required>
+                <InputLabel>Forward to Next Signer</InputLabel>
                 <Select
-                  value={departemntId || ""}
-                  onChange={(e) => setDepartmentId(e.target.value)}
-                  label="Department"
+                  value={sendToEmployeeId}
+                  label="Forward to Next Signer"
+                  onChange={(e) => setSendToEmployeeId(e.target.value)}
                 >
                   <MenuItem value="" disabled>
-                    Select a Department
+                    Select Next Signer
                   </MenuItem>
-                  {departments.map((d) => (
-                    <MenuItem key={d.DEPARTMENT_ID || d.id} value={d.DEPARTMENT_ID || d.id}>
-                      {d.DEPARTMENT_NAME || d.name}
-                    </MenuItem>
-                  ))}
+                  {managers
+                    .filter((m) => {
+                      const uid = user?.id || user?.ID || user?.employeeId || user?.EMPLOYEE_ID;
+                      return (m.EMPLOYEE_ID || m.id) !== uid;
+                    })
+                    .map((m) => (
+                      <MenuItem key={m.EMPLOYEE_ID || m.id} value={m.EMPLOYEE_ID || m.id}>
+                        {m.NAME || m.name} ({m.EMAIL || m.email || "Staff"})
+                      </MenuItem>
+                    ))}
                 </Select>
-                {errors.departmentId && (
-                  <FormHelperText error> {errors.departmentId} </FormHelperText>
+                {errors.sendToEmployeeId && (
+                  <FormHelperText>{errors.sendToEmployeeId}</FormHelperText>
                 )}
               </FormControl>
-            </Box>
-            <Box
-              sx={{
-                "& > :not(style)": {
-                  m: 1,
-                  width: { xs: "100%", sm: "40ch" },
-                },
-              }}
-            >
-              <FormControl
-                variant="outlined"
-                fullWidth
-                error={!!errors.voucherId}
-              >
-                <InputLabel>Voucher Name</InputLabel>
-                <Select
-                  value={voucherId || ""}
-                  onChange={(e) => setVoucherId(e.target.value)}
-                  label="Voucher Name"
-                  required
-                >
-                  <MenuItem value="" disabled>
-                    Select a Voucher
-                  </MenuItem>
-                  {vouchers.map((v) => (
-                    <MenuItem key={v.VOUCHER_ID || v.id} value={v.VOUCHER_ID || v.id}>
-                      {v.VOUCHER_NAME || v.name}
-                    </MenuItem>
-                  ))}
-                </Select>
-                {errors.voucherId && (
-                  <FormHelperText error> {errors.voucherId} </FormHelperText>
-                )}
-              </FormControl>
-            </Box>
-          </Stack>
-          <Box
-            sx={{
-              "& > :not(style)": {
-                m: 1,
-                width: { xs: "100%", sm: "82ch" },
-              },
-            }}
-          >
+            </Grid>
+          )}
+
+          {/* REMARKS */}
+          <Grid item xs={12}>
             <TextField
-              label="Remarks"
-              multiline
-              maxRow={10}
               fullWidth
+              multiline
+              rows={3}
+              label="Remarks / Submission Note (Optional)"
+              placeholder="Add review notes, budget code, or urgency details..."
+              value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
             />
-          </Box>
-          <Box
-            sx={{
-              "& > :not(style)": {
-                m: 1,
-                width: { xs: "100%", sm: "82ch" },
-              },
-            }}
-          >
-            <FormControl error={!!errors.fileUploadValue} fullWidth>
-              <FormLabel>Type of upload</FormLabel>
+          </Grid>
+
+          {/* UPLOAD ACTION OPTIONS */}
+          <Grid item xs={12}>
+            <FormControl component="fieldset">
+              <FormLabel component="legend" sx={{ fontWeight: 700, fontSize: "0.875rem", mb: 1 }}>
+                Workflow Action
+              </FormLabel>
               <RadioGroup
                 row
                 value={fileUploadValue}
-                name="file-upload-type"
-                required
-                onChange={handleRadioChange}
+                onChange={(e) => setFileUploadValue(parseInt(e.target.value, 10))}
               >
                 <FormControlLabel
                   value={1}
-                  control={<Radio />}
-                  label="Upload and Save Document"
+                  control={<Radio size="small" />}
+                  label="Save as Draft (No sign-off)"
                 />
                 <FormControlLabel
                   value={2}
-                  control={<Radio />}
-                  label="Digitally Sign and Save Document"
+                  control={<Radio size="small" />}
+                  label="Sign & Save Locally"
                 />
                 <FormControlLabel
                   value={3}
-                  control={<Radio />}
-                  label="Sign and Forward and save document"
+                  control={<Radio size="small" />}
+                  label="Sign & Forward to Ladder"
                 />
               </RadioGroup>
             </FormControl>
-          </Box>
-          {openSelectManager && (
-            <Box
-              sx={{
-                "& > :not(style)": {
-                  m: 1,
-                  width: { xs: "100%", sm: "82ch" },
-                },
-              }}
-            >
-              <FormControl
-                sx={{
-                  m: 1,
-                  minWidth: 120,
-                }}
-              >
-                <InputLabel>Send To</InputLabel>
-                <Select
-                  value={sendToEmployeeId || ""}
-                  onChange={handleSelectManagerChange}
-                  label="Send To"
-                >
-                  <MenuItem value="" disabled>
-                    Select a Recipient
-                  </MenuItem>
-                  {managers.map((m) => (
-                    <MenuItem key={m.EMPLOYEE_ID || m.id} value={m.EMPLOYEE_ID || m.id}>
-                      {m.NAME || m.name}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </Box>
-          )}
-          <Box
-            sx={{
-              "& > :not(style)": {
-                m: 1,
-                width: { xs: "100%", sm: "82ch" },
-              },
-              textAlign: { xs: "center", sm: "left" },
-            }}
-          >
+          </Grid>
+
+          {/* SUBMIT BUTTON */}
+          <Grid item xs={12}>
             <Button
-              variant="contained"
               type="submit"
-              disabled={
-                !file ||
-                !voucherId ||
-                !departemntId ||
-                !fileName ||
-                fileUploadValue === 0
-              }
+              variant="contained"
+              size="large"
+              disabled={loading || !file || !voucherId || !fileName}
+              startIcon={loading ? <CircularProgress size={20} color="inherit" /> : <CloudUploadIcon />}
+              sx={{ px: 4, py: 1.2, fontWeight: 700 }}
             >
-              Upload
+              {loading ? "Processing Document..." : "Submit to Document Ladder"}
             </Button>
-          </Box>
-        </Box>
+          </Grid>
+        </Grid>
       </form>
-    </div>
+    </Card>
   );
 };
 

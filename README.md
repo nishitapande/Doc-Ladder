@@ -21,3 +21,8 @@ The Document Management System (DMS) is a powerful and user-friendly application
 - Database: MySQL
 
 ## Project Structure
+
+
+Admin	Super Admin	admin@docladder.com	Password123!
+Manager / HOD	Jane Manager	manager@docladder.com	Password123!
+Employee	John Developer	employee@docladder.com	Password123!

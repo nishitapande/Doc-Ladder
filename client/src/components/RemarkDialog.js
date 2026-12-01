@@ -7,13 +7,16 @@ import {
   DialogTitle,
   TextField,
   Typography,
+  Box,
 } from "@mui/material";
+import CancelOutlinedIcon from "@mui/icons-material/CancelOutlined";
 
 const RemarkDialog = ({ open, handleClose, handleSubmit }) => {
   const [remarks, setRemarks] = useState("");
   const [error, setError] = useState(false);
 
   const maxLength = 500;
+
   const onSubmit = () => {
     if (remarks.trim() === "") {
       setError(true);
@@ -29,57 +32,64 @@ const RemarkDialog = ({ open, handleClose, handleSubmit }) => {
     if (newValue.length <= maxLength) {
       setRemarks(newValue);
       setError(false);
-    } else {
-      setError(true);
     }
   };
+
+  const onCancel = () => {
+    setRemarks("");
+    setError(false);
+    handleClose();
+  };
+
   return (
-    <Dialog open={open} onClose={handleChange}>
-      <DialogTitle>Enter Remarks</DialogTitle>
-      <DialogContent>
+    <Dialog
+      open={open}
+      onClose={onCancel}
+      maxWidth="xs"
+      fullWidth
+      PaperProps={{ sx: { borderRadius: 3, p: 1 } }}
+    >
+      <DialogTitle sx={{ pb: 1 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <CancelOutlinedIcon color="error" />
+          <Typography variant="h6" fontWeight={700}>
+            Decline Document
+          </Typography>
+        </Box>
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+          Provide the reason for declining or describe required revisions.
+        </Typography>
+      </DialogTitle>
+
+      <DialogContent sx={{ pt: 1 }}>
         <TextField
           autoFocus
-          margin="dense"
-          label="Remarks"
-          type="text"
+          multiline
+          rows={4}
+          label="Decline Reason / Revision Notes"
+          placeholder="e.g. Budget exceeds approved departmental ceiling. Please revise item 4..."
           fullWidth
           variant="outlined"
           value={remarks}
           onChange={handleChange}
           error={error}
           required
-          helperText={
-            error
-              ? remarks.length > maxLength
-                ? "Maximum length is 500 characters"
-                : "Remarks field is required"
-              : ""
-          }
-          inputProps={{
-            style: { minWidth: "40ch" },
-            maxLength: maxLength,
-          }}
+          helperText={error ? "Remarks field is required" : `${remarks.length} / ${maxLength}`}
         />
-        <Typography
-          variant="caption"
-          color="textSecondary"
-          style={{
-            marginTop: 8,
-          }}
-        >
-          Maximum length: 500 characters
-        </Typography>
       </DialogContent>
-      <DialogActions>
-        <Button onClick={handleClose} color="primary">
+
+      <DialogActions sx={{ p: 2, pt: 1 }}>
+        <Button onClick={onCancel} color="inherit">
           Cancel
         </Button>
         <Button
           onClick={onSubmit}
-          color="primary"
-          disabled={remarks.trim() === "" || remarks.length > maxLength}
+          variant="contained"
+          color="error"
+          disabled={!remarks.trim()}
+          sx={{ fontWeight: 700 }}
         >
-          Submit
+          Confirm Decline
         </Button>
       </DialogActions>
     </Dialog>

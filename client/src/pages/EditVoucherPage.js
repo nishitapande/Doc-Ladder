@@ -1,62 +1,75 @@
 import React, { useContext, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { baseURL } from "../baseURL";
-import { Container, Typography, TextField, Button, Alert } from "@mui/material";
+import {
+  Container,
+  Card,
+  Box,
+  Typography,
+  TextField,
+  Button,
+  Alert,
+  IconButton,
+  Tooltip,
+} from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import axios from "axios";
+
+import { baseURL } from "../baseURL";
 import AuthContext from "../Context";
+import { useNotification } from "../context/NotificationContext";
 
 const EditVoucherPage = () => {
   const { isAuthenticated, user } = useContext(AuthContext);
-
   const { voucherId } = useParams();
+  const { notify } = useNotification();
   const navigate = useNavigate();
+
   const [voucherName, setVoucherName] = useState("");
-  const [signaturesRequired, setSignaturesRequired] = useState(0);
+  const [signaturesRequired, setSignaturesRequired] = useState(1);
   const [error, setError] = useState("");
-  const [successMessage, setSuccessMessage] = useState("");
+
+  const isAdmin =
+    user?.role === "ADMIN" ||
+    user?.role === "ORG_ADMIN" ||
+    user?.IS_ADMIN === true ||
+    user?.IS_ADMIN === 1 ||
+    user?.ROLE === 1;
 
   useEffect(() => {
-    if (
-      !isAuthenticated ||
-      isAuthenticated === false ||
-      user.IS_ADMIN === false
-    ) {
+    if (!isAuthenticated || !isAdmin) {
       navigate("/login");
     }
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated, isAdmin, navigate]);
 
   useEffect(() => {
     const fetchVoucher = async () => {
       try {
         const response = await axios.get(
-          `${baseURL}/vouchers/getvoucher/${voucherId}`
+          `${baseURL}/vouchers/getvoucher/${voucherId}`,
+          { withCredentials: true }
         );
-        if (response.status !== 200) {
-          throw new Error("Failed to fetch voucher");
-        }
         const voucher = response.data.data || response.data.recordset?.[0] || response.data;
         if (voucher) {
           setVoucherName(voucher.VOUCHER_NAME || voucher.voucherName || voucher.name || "");
           setSignaturesRequired(voucher.SIGNATURES_REQUIRED || voucher.signaturesRequired || 1);
         }
-      } catch (error) {
-        console.error("Error fetching voucher: ", error.message);
-        setError("Failed to fetch voucher");
+      } catch (err) {
+        console.error("Error fetching voucher: ", err.message);
+        setError("Failed to fetch voucher details");
       }
     };
     fetchVoucher();
   }, [voucherId]);
 
   const validateForm = () => {
-    if (!voucherName) {
-      setError("Voucher Name is requires");
+    if (!voucherName.trim()) {
+      setError("Voucher Name is required");
       return false;
     }
 
-    const signaturesNum = parseInt(signaturesRequired);
-
-    if (!signaturesRequired || signaturesNum < 1 || signaturesNum > 5) {
-      setError("Signatures Required should be a number between 1 and 5");
+    const signaturesNum = parseInt(signaturesRequired, 10);
+    if (!signaturesNum || signaturesNum < 1 || signaturesNum > 10) {
+      setError("Signatures Required must be between 1 and 10");
       return false;
     }
     setError("");
@@ -68,56 +81,87 @@ const EditVoucherPage = () => {
     if (!validateForm()) return;
 
     try {
-      const response = await axios.patch(
+      await axios.patch(
         `${baseURL}/vouchers/updatevoucher/${voucherId}`,
-        { voucherName, signaturesRequired: parseInt(signaturesRequired) }
+        {
+          voucherName: voucherName.trim(),
+          signaturesRequired: parseInt(signaturesRequired, 10),
+        },
+        { withCredentials: true }
       );
-      if (!response.status === 200) {
-        throw new Error("Failed to update voucher");
-      }
-      setSuccessMessage("Voucher updated successfully");
-      setTimeout(() => {
-        setSuccessMessage("");
-        navigate("/vouchers");
-      }, 2000);
-    } catch (error) {
-      console.error("Error updating voucher: ", error.message);
-      setError("Failed to update voucher. Please try again");
+      notify.success("Voucher type updated successfully!");
+      navigate("/vouchers");
+    } catch (err) {
+      console.error("Error updating voucher: ", err);
+      const msg = err.response?.data?.message || "Failed to update voucher";
+      setError(msg);
+      notify.error(msg);
     }
   };
 
   return (
-    <Container maxWidth="sm" className="top-margin">
-      <Typography variant="h4" gutterBottom>
-        Edit Voucher
-      </Typography>
-      <form onSubmit={handleSubmit}>
-        <TextField
-          fullWidth
-          label="Voucher Name"
-          value={voucherName}
-          onChange={(e) => setVoucherName(e.target.value)}
-          required
-          style={{
-            marginBottom: "1rem",
-          }}
-        />
-        <TextField
-          fullWidth
-          label="Signatures Required (1 - 5)"
-          value={signaturesRequired}
-          onChange={(e) => setSignaturesRequired(e.target.value)}
-          required
-          style={{
-            marginBottom: "1rem",
-          }}
-        />
-        <Button type="submit" variant="contained" color="primary">
-          Update Voucher
-        </Button>
-      </form>
-      {error && <Alert severity="error">{error}</Alert>}
-      {successMessage && <Alert severity="success">{successMessage}</Alert>}
+    <Container maxWidth="sm" sx={{ py: 4 }}>
+      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, mb: 3 }}>
+        <Tooltip title="Back to Vouchers">
+          <IconButton onClick={() => navigate("/vouchers")} size="small">
+            <ArrowBackIcon />
+          </IconButton>
+        </Tooltip>
+        <Box>
+          <Typography variant="h4" fontWeight={800} sx={{ letterSpacing: "-0.02em" }}>
+            Edit Voucher Type
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Update voucher title and review ladder signature steps
+          </Typography>
+        </Box>
+      </Box>
+
+      <Card sx={{ p: 4, borderRadius: 3 }}>
+        {error && (
+          <Alert severity="error" sx={{ mb: 3 }}>
+            {error}
+          </Alert>
+        )}
+
+        <form onSubmit={handleSubmit}>
+          <Box sx={{ mb: 3 }}>
+            <TextField
+              required
+              fullWidth
+              size="small"
+              label="Voucher Name"
+              value={voucherName}
+              onChange={(e) => setVoucherName(e.target.value)}
+            />
+          </Box>
+
+          <Box sx={{ mb: 3 }}>
+            <TextField
+              required
+              fullWidth
+              size="small"
+              type="number"
+              label="Signatures Required"
+              inputProps={{ min: 1, max: 10 }}
+              value={signaturesRequired}
+              onChange={(e) => setSignaturesRequired(e.target.value)}
+              helperText="Number of distinct approval signatures required on the ladder"
+            />
+          </Box>
+
+          <Button
+            variant="contained"
+            color="primary"
+            type="submit"
+            fullWidth
+            size="large"
+            sx={{ fontWeight: 700 }}
+          >
+            Update Voucher Type
+          </Button>
+        </form>
+      </Card>
     </Container>
   );
 };

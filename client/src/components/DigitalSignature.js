@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { Box, Stack, TextField, Typography, Button } from "@mui/material";
+import { Box, Stack, Typography, Button, Alert } from "@mui/material";
+import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 import axios from "axios";
 import { baseURL } from "../baseURL";
-import { CloudUploadOutlined } from "@mui/icons-material";
+
 const DigitalSignature = ({ onCancel, formProp }) => {
   const [file, setFile] = useState(null);
   const [fileName, setFileName] = useState("");
   const [imageURL, setImageURL] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -16,9 +19,14 @@ const DigitalSignature = ({ onCancel, formProp }) => {
     };
   }, [imageURL]);
 
-  const handleFileChange = async (event) => {
+  const handleFileChange = (event) => {
     const selectedFile = event.target.files[0];
     if (selectedFile) {
+      if (!selectedFile.type.startsWith("image/")) {
+        setError("Please select a valid image file (PNG, JPG, or SVG)");
+        return;
+      }
+      setError("");
       setFile(selectedFile);
       setFileName(selectedFile.name);
       const url = URL.createObjectURL(selectedFile);
@@ -29,75 +37,63 @@ const DigitalSignature = ({ onCancel, formProp }) => {
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (!file) {
-      return alert("Please select a file");
+      setError("Please select an image file to upload");
+      return;
     }
+    setError("");
+    setSubmitting(true);
+
     const formData = new FormData();
     formData.append("file", file);
     formData.append("fileName", fileName);
+
     try {
       if (formProp === 0) {
-        await axios.post(
-          `${baseURL}/digitalsignatures/addsignature`,
-          formData,
-          {
-            headers: {
-              "Content-Type": "multipart/form-data",
-            },
-          }
-        );
-        alert("File uploaded successfully!!");
-        onCancel();
+        await axios.post(`${baseURL}/digitalsignatures/addsignature`, formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+          withCredentials: true,
+        });
       } else {
-        await axios.patch(
-          `${baseURL}/digitalsignatures/editsignature`,
-          formData,
-          {
-            headers: {
-              "Content-Type": "multipart/form-data",
-            },
-          }
-        );
-        alert("File edit updated successfully!!");
-        onCancel();
+        await axios.patch(`${baseURL}/digitalsignatures/editsignature`, formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+          withCredentials: true,
+        });
       }
-    } catch (error) {
-      console.error("Error in uploading file: ", error);
-      alert("Failed to upload file");
+      onCancel();
+    } catch (err) {
+      console.error("Error in uploading signature: ", err);
+      setError(err.response?.data?.message || "Failed to upload signature. Please try again.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
     <form onSubmit={handleSubmit}>
-      <Stack spacing={2}>
-        <TextField
-          id="file-name"
-          label="file-name"
-          variant="outlined"
-          fullWidth
-          value={fileName}
-          disabled
-        />
+      <Stack spacing={2.5}>
+        {error && <Alert severity="error">{error}</Alert>}
+
         <Box
-          className="file-upload"
           sx={{
             textAlign: "center",
             position: "relative",
-            border: "2px dashed #ccc",
-            borderRadius: 1,
-            padding: 2,
+            border: "2px dashed #93c5fd",
+            backgroundColor: "#eff6ff",
+            borderRadius: 2,
+            p: 3,
             cursor: "pointer",
+            transition: "all 0.15s ease",
             "&:hover": {
-              borderColor: "#000",
+              borderColor: "#2563eb",
+              backgroundColor: "#dbeafe",
             },
-            mb: 2,
           }}
         >
           <input
-            accept="image/*"
+            accept="image/png, image/jpeg, image/jpg"
             type="file"
             id="file"
             onChange={handleFileChange}
-            hidden
             style={{
               position: "absolute",
               top: 0,
@@ -108,51 +104,69 @@ const DigitalSignature = ({ onCancel, formProp }) => {
               cursor: "pointer",
             }}
           />
+
           {file ? (
-            <>
-              <Typography variant="subtitle2">
-                Selected File: {fileName}
+            <Box>
+              <Typography variant="subtitle2" fontWeight={700} color="#1e293b">
+                Selected: {fileName}
               </Typography>
               {imageURL && (
                 <Box
                   sx={{
                     mt: 2,
-                    maxWidth: "100%",
-                    maxHeight: "300px",
-                    overflow: "hidden",
+                    p: 2,
+                    backgroundColor: "#ffffff",
+                    borderRadius: 1.5,
+                    border: "1px solid #e2e8f0",
+                    display: "inline-block",
                   }}
                 >
                   <img
                     src={imageURL}
-                    alt="Digital Sognature"
+                    alt="Preview"
                     style={{
-                      width: "100%",
-                      height: "auto",
+                      maxHeight: "140px",
+                      maxWidth: "100%",
+                      objectFit: "contain",
                     }}
                   />
                 </Box>
               )}
-            </>
-          ) : (
-            <>
-              <CloudUploadOutlined sx={{ fontSize: 40 }} />
-              <Typography variant="h6" mt={1}>
-                Click box to upload
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+                Click or drop another file to replace
               </Typography>
-            </>
+            </Box>
+          ) : (
+            <Box>
+              <CloudUploadIcon sx={{ fontSize: 44, color: "#2563eb", mb: 1 }} />
+              <Typography variant="subtitle1" fontWeight={700} color="#1e293b">
+                Click or Drag to Upload Signature Image
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                PNG or JPEG with a clean transparent or white background recommended
+              </Typography>
+            </Box>
           )}
         </Box>
-        <Button type="submit" variant="contained" sx={{ mt: 2 }}>
-          Upload
-        </Button>
-        <Button
-          onClick={onCancel}
-          variant="outlined"
-          color="secondary"
-          sx={{ mt: 2 }}
-        >
-          Cancel
-        </Button>
+
+        <Box sx={{ display: "flex", gap: 1.5, justifyContent: "flex-end", mt: 1 }}>
+          <Button
+            variant="outlined"
+            onClick={onCancel}
+            disabled={submitting}
+            sx={{ fontWeight: 600, textTransform: "none" }}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="contained"
+            disabled={submitting || !file}
+            sx={{ fontWeight: 600, textTransform: "none" }}
+          >
+            {submitting ? "Saving..." : formProp === 0 ? "Save Signature" : "Update Signature"}
+          </Button>
+        </Box>
       </Stack>
     </form>
   );

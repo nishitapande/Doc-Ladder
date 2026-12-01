@@ -1,136 +1,231 @@
-import axios from "axios";
 import React, { useContext, useState } from "react";
-import { useNavigate, Link as RouterLink } from "react-router-dom";
+import { Link as RouterLink, useNavigate } from "react-router-dom";
+import axios from "axios";
+import {
+  Box,
+  Card,
+  Typography,
+  TextField,
+  Button,
+  IconButton,
+  InputAdornment,
+  Alert,
+  CircularProgress,
+  Link,
+  Stack,
+} from "@mui/material";
+import VisibilityIcon from "@mui/icons-material/Visibility";
+import VisibilityOffIcon from "@mui/icons-material/VisibilityOff";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import EmailOutlinedIcon from "@mui/icons-material/EmailOutlined";
+import LayersIcon from "@mui/icons-material/Layers";
+
 import { baseURL } from "../baseURL";
 import AuthContext from "../Context";
-import "../assets/css/LoginPage.css";
-import logo from "../assets/images/doc-ladder-logo.png";
 
 const LoginPage = () => {
   const { checkToken } = useContext(AuthContext);
   const navigate = useNavigate();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [success, setSuccess] = useState(false);
-  const [error, setError] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
-
-  const validateForm = () => {
-    if (!email || !password) {
-      setError("All fields are required");
-      return false;
-    }
-    return true;
-  };
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!validateForm()) return;
+    if (!email || !password) {
+      setError("Please fill in both email and password");
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
 
     try {
-      const result = await axios.post(
+      await axios.post(
         `${baseURL}/users/login`,
-        {
-          email,
-          password,
-        },
+        { email, password },
         {
           withCredentials: true,
           headers: { "Content-Type": "application/json" },
         }
       );
-      checkToken();
-      setSuccess(true);
-      setError(null);
-      navigate("/");
-    } catch (error) {
-      console.log("error: ", error.response.data.error);
-      if (error.response.data.error) {
-        setError(
-          error.response.data.error ||
-            "An error occurred. Please try again later"
-        );
-      } else if (error.request) {
-        setError("Network Error. Please try again later");
-      } else {
-        setError("An error occurred. Please try again later");
+      if (checkToken) {
+        await checkToken();
       }
-
-      setSuccess(false);
+      navigate("/");
+    } catch (err) {
+      console.error("Login error:", err);
+      const msg =
+        err.response?.data?.message ||
+        err.response?.data?.error ||
+        "Invalid email or password. Please try again.";
+      setError(msg);
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
-    <div className="login-page">
-      <div className="login-container">
-        <div className="login-form">
-          <div className="login-form-logo">
-            <img src={logo} alt="Doc Ladder Logo" className="logo-image" />
-          </div>
-          <div className="login-form-inputs">
-            {success && (
-              <div className="success-message">
-                Login successful. Redirecting...
-              </div>
-            )}
-            {error && <div className="error-message">{error}</div>}
+    <Box
+      sx={{
+        minHeight: "calc(100vh - 64px)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: "#f8fafc",
+        p: 3,
+      }}
+    >
+      <Card
+        sx={{
+          maxWidth: 440,
+          width: "100%",
+          p: { xs: 3, sm: 4.5 },
+          borderRadius: 4,
+          boxShadow: "0 10px 30px rgba(0, 0, 0, 0.08)",
+          border: "1px solid #e2e8f0",
+        }}
+      >
+        {/* LOGO & TITLE */}
+        <Box sx={{ textAlign: "center", mb: 3.5 }}>
+          <Box
+            sx={{
+              width: 48,
+              height: 48,
+              borderRadius: "12px",
+              background: "linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "#ffffff",
+              boxShadow: "0 4px 12px rgba(37, 99, 235, 0.35)",
+              mb: 1.5,
+            }}
+          >
+            <LayersIcon sx={{ fontSize: 28 }} />
+          </Box>
+          <Typography variant="h5" fontWeight={800} letterSpacing="-0.02em">
+            Welcome to Doc-Ladder
+          </Typography>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+            Sign in to access your documents and approvals
+          </Typography>
+        </Box>
 
-            <form onSubmit={handleSubmit}>
-              <div className="form-group">
-                <label htmlFor="email">Email</label>
-                <input
-                  type="email"
-                  id="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  placeholder="Enter your email"
-                />
-              </div>
+        {error && (
+          <Alert severity="error" sx={{ mb: 3 }}>
+            {error}
+          </Alert>
+        )}
 
-              <div className="form-group">
-                <label htmlFor="password">Password</label>
-                <div className="password-input-container">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    id="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                    placeholder="Enter your password"
-                  />
-                  <button
-                    type="button"
-                    className="toggle-password"
-                    onClick={() => setShowPassword(!showPassword)}
-                  >
-                    {showPassword ? "Hide" : "Show"}
-                  </button>
-                </div>
-              </div>
+        <form onSubmit={handleSubmit}>
+          <Stack spacing={2.5}>
+            <TextField
+              fullWidth
+              label="Work Email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="name@company.com"
+              required
+              autoFocus
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <EmailOutlinedIcon sx={{ color: "#94a3b8" }} fontSize="small" />
+                  </InputAdornment>
+                ),
+              }}
+            />
 
-              <div className="forgot-password">
-                <RouterLink to="/forgot-password">Forgot password?</RouterLink>
-              </div>
+            <TextField
+              fullWidth
+              label="Password"
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              required
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <LockOutlinedIcon sx={{ color: "#94a3b8" }} fontSize="small" />
+                  </InputAdornment>
+                ),
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <IconButton
+                      size="small"
+                      onClick={() => setShowPassword(!showPassword)}
+                      edge="end"
+                    >
+                      {showPassword ? (
+                        <VisibilityOffIcon fontSize="small" sx={{ color: "#94a3b8" }} />
+                      ) : (
+                        <VisibilityIcon fontSize="small" sx={{ color: "#94a3b8" }} />
+                      )}
+                    </IconButton>
+                  </InputAdornment>
+                ),
+              }}
+            />
 
-              <button type="submit" className="login-button">
-                Login
-              </button>
-            </form>
-          </div>
-        </div>
-        <div className="login-image-panel">
-          <div className="login-gradient-bg"></div>
-          <div className="login-gradient-overlay"></div>
-          <div className="login-welcome-content">
-            <span className="welcome-small">WELCOME TO</span>
-            <h1 className="welcome-title">Doc Ladder</h1>
-            <div className="welcome-divider"></div>
-            <span className="welcome-desc">Login to Access Dashboard</span>
-          </div>
-        </div>
-      </div>
-    </div>
+            <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+              <Link
+                component={RouterLink}
+                to="/forgot-password"
+                variant="body2"
+                sx={{
+                  color: "#2563eb",
+                  fontWeight: 600,
+                  textDecoration: "none",
+                  "&:hover": { textDecoration: "underline" },
+                }}
+              >
+                Forgot password?
+              </Link>
+            </Box>
+
+            <Button
+              type="submit"
+              variant="contained"
+              size="large"
+              fullWidth
+              disabled={loading}
+              sx={{
+                py: 1.3,
+                fontSize: "0.9375rem",
+                fontWeight: 700,
+                borderRadius: 2,
+              }}
+            >
+              {loading ? <CircularProgress size={24} color="inherit" /> : "Sign In"}
+            </Button>
+          </Stack>
+        </form>
+
+        <Box sx={{ textAlign: "center", mt: 3.5, pt: 2, borderTop: "1px solid #f1f5f9" }}>
+          <Typography variant="body2" color="text.secondary">
+            Don't have an account?{" "}
+            <Link
+              component={RouterLink}
+              to="/signup"
+              sx={{
+                color: "#2563eb",
+                fontWeight: 600,
+                textDecoration: "none",
+                "&:hover": { textDecoration: "underline" },
+              }}
+            >
+              Sign Up
+            </Link>
+          </Typography>
+        </Box>
+      </Card>
+    </Box>
   );
 };
 

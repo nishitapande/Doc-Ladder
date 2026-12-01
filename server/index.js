@@ -15,6 +15,7 @@ const voucherRoutes = require("./routes/voucherRoutes");
 const fileRoutes = require("./routes/fileRoutes");
 const securityRoutes = require("./routes/securityRoute.js");
 const annotationRoutes = require("./routes/annotationRoutes");
+const notificationRoutes = require("./routes/notificationRoutes");
 
 // Body parsers
 app.use(express.json({ limit: "25mb" }));
@@ -77,6 +78,7 @@ app.use("/v1/api/vouchers", voucherRoutes);
 app.use("/v1/api/files", fileRoutes);
 app.use("/v1/api/security", securityRoutes);
 app.use("/v1/api/annotations", annotationRoutes);
+app.use("/v1/api/notifications", notificationRoutes);
 
 // Global Error Handler
 app.use((err, req, res, next) => {

@@ -1,32 +1,41 @@
-import React, { useContext, useState, useCallback } from "react";
+import React, { useContext, useState, useCallback, useEffect } from "react";
 import axios from "axios";
+import { Container, Box, Typography, Button } from "@mui/material";
+import { useNavigate } from "react-router-dom";
+import AddBusinessIcon from "@mui/icons-material/AddBusiness";
+
 import AuthContext from "../Context";
 import { baseURL } from "../baseURL";
-import { Button, Box } from "@mui/material";
-import { useNavigate } from "react-router-dom";
 import SearchBar from "../components/SearchBar";
 import ReusableTable from "../components/ReusableTable";
+import { useNotification } from "../context/NotificationContext";
 
 const columns = [
-  {
-    id: "DEPARTMENT_NAME",
-    label: "Department Name",
-  },
-  {
-    id: "TOTAL_EMPLOYEES",
-    label: "Total Employees",
-  },
-  {
-    id: "HOD_NAME",
-    label: "HOD ",
-  },
+  { id: "DEPARTMENT_NAME", label: "Department Name" },
+  { id: "TOTAL_EMPLOYEES", label: "Total Members" },
+  { id: "HOD_NAME", label: "Head of Department (HOD)" },
 ];
+
 const ViewDepartments = () => {
   const { user, isAuthenticated } = useContext(AuthContext);
   const [data, setData] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
-
+  const { notify, confirm } = useNotification();
   const navigate = useNavigate();
+
+  const isAdmin =
+    user?.role === "ADMIN" ||
+    user?.role === "ORG_ADMIN" ||
+    user?.IS_ADMIN === true ||
+    user?.IS_ADMIN === 1 ||
+    user?.ROLE === 1;
+
+  useEffect(() => {
+    if (!isAuthenticated || !isAdmin) {
+      navigate("/login");
+    }
+  }, [isAuthenticated, isAdmin, navigate]);
+
   const refreshData = useCallback(() => {
     setRefreshKey((prevKey) => prevKey + 1);
   }, []);
@@ -34,90 +43,76 @@ const ViewDepartments = () => {
   const actions = [
     {
       label: "Edit",
-      color: "Green",
-      handler: (row) => navigate(`/edit-department/${row.DEPARTMENT_ID}`),
+      handler: (row) => navigate(`/edit-department/${row.DEPARTMENT_ID || row.id}`),
     },
     {
       label: "Delete",
-      color: "Red",
       handler: async (row) => {
-        const confirmDelete = window.confirm(
-          "Are you sure you want to delete this department?"
-        );
+        const deptId = row.DEPARTMENT_ID || row.id;
+        const confirmDelete = await confirm({
+          title: "Delete Department",
+          message: `Are you sure you want to delete ${row.DEPARTMENT_NAME || "this department"}?`,
+          confirmText: "Delete Department",
+          severity: "error",
+        });
         if (confirmDelete) {
           try {
             await axios.delete(
-              `${baseURL}/departments/deletedepartment/${row.DEPARTMENT_ID}`,
-              {
-                credentials: "include",
-              }
+              `${baseURL}/departments/deletedepartment/${deptId}`,
+              { withCredentials: true }
             );
-            alert("Department deleted successfully");
+            notify.success(`Department ${row.DEPARTMENT_NAME || ""} deleted successfully.`);
             refreshData();
           } catch (error) {
             console.error("Error deleting department:", error);
-            alert("Failed to delete department");
+            notify.error("Failed to delete department");
           }
         }
       },
     },
   ];
-  const conditionalActions = (row) => {
-    const availableActions = [];
-    availableActions.push("Edit");
-    availableActions.push("Delete");
-    return availableActions;
-  };
-  if (
-    !isAuthenticated ||
-    isAuthenticated === false ||
-    !user ||
-    user.IS_ADMIN !== true
-  ) {
-    navigate("/login");
-  }
 
-  console.log("data from here: ", data);
+  const conditionalActions = () => ["Edit", "Delete"];
+
   return (
-    <div className="top-margin">
-      <Box
-        display="flex"
-        justifyContent="space-between"
-        alignItems="flex-start"
-        mb={2}
-        width="100%"
-      >
-        <Box
-          flexGrow={1}
-          display="flex"
-          justifyContent="center"
-          alignItems="center"
-        >
-          <SearchBar
-            setData={setData}
-            endpoint={`${baseURL}/departments/alldepartments`}
-            refreshKey={refreshKey}
-            fileterKeys={["DEPARTMENT_NAME", "HOD_NAME"]}
-            placeholder="Search by department name or HOD name"
-            style={{ width: "60%" }}
-          />
+    <Container maxWidth="lg" sx={{ py: 4 }}>
+      {/* HEADER */}
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 3 }}>
+        <Box>
+          <Typography variant="h4" fontWeight={800} sx={{ letterSpacing: "-0.02em", mb: 0.5 }}>
+            Departments
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Manage organization departments, member counts, and designated department heads.
+          </Typography>
         </Box>
         <Button
-          style={{ marginRight: "15px" }}
           variant="contained"
-          color="primary"
+          startIcon={<AddBusinessIcon />}
           onClick={() => navigate("/add-department")}
+          sx={{ fontWeight: 700 }}
         >
           Add Department
         </Button>
       </Box>
+
+      {/* SEARCH BAR */}
+      <SearchBar
+        setData={setData}
+        endpoint={`${baseURL}/departments/alldepartments`}
+        refreshKey={refreshKey}
+        fileterKeys={["DEPARTMENT_NAME", "HOD_NAME"]}
+        placeholder="Filter by department or HOD name..."
+      />
+
+      {/* TABLE */}
       <ReusableTable
         columns={columns}
         rows={data}
         actions={actions}
         conditionalActions={conditionalActions}
       />
-    </div>
+    </Container>
   );
 };
 

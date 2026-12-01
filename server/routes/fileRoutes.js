@@ -170,4 +170,12 @@ router.get(
   fileController.getSentFiles
 );
 
+// MODIFY PDF PAGES (ROTATE, REORDER, DELETE)
+router.patch(
+  "/pages/:id",
+  corsMiddleware,
+  authMiddleware.protect,
+  fileController.modifyPdfPages
+);
+
 module.exports = router;
